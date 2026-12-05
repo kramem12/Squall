@@ -24,22 +24,24 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1
 .leaflet-popup-content-wrapper,.leaflet-popup-tip{background:#141a24;color:#fff}
 .leaflet-popup-content{margin:12px 14px;font-size:14px;line-height:1.45}
 button{font:inherit;color:inherit;border:0;cursor:pointer}
-#top{position:fixed;left:0;right:66px;top:0;padding:calc(var(--st) + 8px) 0 0 12px;display:flex;align-items:center;gap:8px;z-index:500;pointer-events:none}
-#top>*{pointer-events:auto}
+/* time controls sit at the bottom, just above the forecast panel, within easy thumb reach */
+#dock{position:fixed;left:12px;right:66px;max-width:520px;bottom:calc(var(--dockB, 124px) + 10px);z-index:500;display:flex;flex-direction:column;gap:8px;pointer-events:none;transition:bottom .28s cubic-bezier(.2,.8,.2,1)}
+#dock>*{pointer-events:auto}
+#top{display:flex;align-items:center;gap:8px}
 .pill,.btn{background:rgba(16,20,28,.9);height:44px;border-radius:22px;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(8px)}
 .pill{padding:0 14px;font-weight:600;gap:8px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .btn{width:44px;font-size:19px}
 #pf{display:flex;background:rgba(16,20,28,.9);border-radius:22px;height:44px;padding:4px}
 #pf button{white-space:nowrap;padding:0 11px;border-radius:18px;font-size:14px;font-weight:600;color:var(--mute)}
 #pf button.on{background:var(--blue);color:#fff}
-#ticks{position:fixed;top:calc(var(--st) + 58px);left:12px;right:66px;max-width:520px;display:flex;align-items:center;gap:8px;z-index:500;background:rgba(16,20,28,.85);border-radius:22px;padding:0 14px;height:44px;backdrop-filter:blur(8px)}
+#ticks{display:flex;align-items:center;gap:8px;z-index:500;background:rgba(16,20,28,.85);border-radius:22px;padding:0 14px;height:44px;backdrop-filter:blur(8px)}
 #ticks span{font-size:11px;color:var(--mute);white-space:nowrap;font-variant-numeric:tabular-nums}
 #scrub{flex:1;width:auto;height:44px;margin:0;background:transparent;-webkit-appearance:none;appearance:none;touch-action:none}
 #scrub::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:var(--trk)}
 #scrub::-moz-range-track{height:6px;border-radius:3px;background:var(--trk)}
 #scrub::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;border-radius:12px;background:#fff;margin-top:-9px;box-shadow:0 1px 4px rgba(0,0,0,.6)}
 #scrub::-moz-range-thumb{width:24px;height:24px;border:0;border-radius:12px;background:#fff}
-#model{position:fixed;top:calc(var(--st) + 108px);left:14px;right:70px;max-width:520px;z-index:500;display:none}
+#model{display:none;padding:0 2px}
 /* color key under the timeline: rain, then snow, then ice/mix, with gaps between */
 .rkey{display:flex;gap:12px;align-items:flex-start}
 .rkey .seg{display:flex;flex-direction:column;gap:3px;min-width:0}
@@ -134,7 +136,7 @@ label.row{cursor:pointer}label.row:hover{background:#161c27}
 .chips{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0 8px}
 input[type=range]{width:140px;accent-color:var(--blue)}
 .foot{color:#8a94a3;font-size:13px;margin:10px 0 0}
-#toast{position:fixed;left:50%;top:calc(var(--st) + 150px);transform:translateX(-50%);background:rgba(16,20,28,.92);padding:8px 14px;border-radius:16px;font-size:14px;z-index:800;display:none;max-width:90vw}
+#toast{position:fixed;left:50%;top:calc(var(--st) + 14px);max-width:calc(100vw - 150px)!important;text-align:center;transform:translateX(-50%);background:rgba(16,20,28,.92);padding:8px 14px;border-radius:16px;font-size:14px;z-index:800;display:none;max-width:90vw}
 @media (min-width:601px){#layers{left:auto;right:66px;width:420px;bottom:12px;border-radius:18px;max-height:calc(100dvh - 24px - var(--st));box-shadow:0 10px 40px rgba(0,0,0,.5)}}
 @media (max-width:600px){.pill{padding:0 12px;font-size:15px;gap:6px}#pf button{padding:0 8px;font-size:13px}#top{gap:6px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -143,11 +145,14 @@ input[type=range]{width:140px;accent-color:var(--blue)}
 <body>
 <div id="map"></div>
 
+<div id="dock">
 <div id="top">
   <button class="pill" id="play" aria-label="Play or pause"><span id="pi">❚❚</span><span id="ptime">Now</span></button>
   <div id="pf"><button data-pf="now" title="Last hour of radar + next 2 hours">2 hr</button><button data-pf="week">7 days</button></div>
 </div>
 <div id="ticks"></div>
+<div id="model"></div>
+</div>
 <div id="quick">
   <button id="lay" aria-label="Layers and overlays" title="Layers"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
   <button id="me" aria-label="My location" title="My location"><svg viewBox="0 0 24 24"><path class="arrow" d="M20.6 3.4 3.6 10.7c-.6.3-.5 1.1.1 1.3l6.6 1.7 1.7 6.6c.2.6 1 .7 1.3.1z"/></svg></button>
@@ -157,7 +162,6 @@ input[type=range]{width:140px;accent-color:var(--blue)}
   <button id="qRain" aria-label="Rain totals on or off" title="Rain totals"><svg viewBox="0 0 24 24"><g id="drop"><path d="M7 2.5c-1.5 2.1-2.8 3.7-2.8 5.3a2.8 2.8 0 0 0 5.6 0c0-1.6-1.3-3.2-2.8-5.3z"/></g><use href="#drop" x="10"/><use href="#drop" x="5" y="10.5"/></svg></button>
   <div id="qLegR" class="qleg" aria-label="Rain totals color key"></div>
 </div>
-<div id="model"></div>
 <div id="legend" title="Tap to collapse"></div>
 <div id="toast"></div>
 
@@ -1075,7 +1079,8 @@ const sheet = $('#sheet'), handle = $('#handle');
 const low = () => 124 + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sb')) || 0) + ($('#abar').style.display === 'block' ? 38 : 0);
 const high = () => Math.round(innerHeight * .78);
 let open = false, y0 = 0, h0 = 0, moved = false;
-const snap = (o) => { open = o; sheet.classList.remove('drag'); sheet.style.height = (o ? high() : low()) + 'px'; };
+const snap = (o) => { open = o; sheet.classList.remove('drag'); sheet.style.height = (o ? high() : low()) + 'px';
+  document.documentElement.style.setProperty('--dockB', low() + 'px'); };
 handle.addEventListener('pointerdown', (e) => { y0 = e.clientY; h0 = sheet.offsetHeight; moved = false; sheet.classList.add('drag'); handle.setPointerCapture(e.pointerId); });
 handle.addEventListener('pointermove', (e) => { if (!sheet.classList.contains('drag')) return; const dy = e.clientY - y0; if (Math.abs(dy) > 5) moved = true;
   sheet.style.height = Math.min(high(), Math.max(low(), h0 - dy)) + 'px'; });
