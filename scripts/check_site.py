@@ -48,7 +48,8 @@ def run(p, name, opts):
 
     page.goto(SITE + f"?check={int(time.time())}", wait_until="load", timeout=60000)
     shot("start", 10)
-    click('[data-pf="future"]'); shot("future-radar", 6)
+    page.evaluate("() => { const s = document.querySelector('#scrub'); if (!s) return; document.querySelector('#play').click(); s.value = s.max; s.dispatchEvent(new Event('input')); }")
+    shot("2hr-future", 6)
     click('[data-pf="week"]'); shot("7day-now", 10)
     page.evaluate("""() => { const s = document.querySelector('#scrub'); if (!s) return;
         document.querySelector('#play').click();                 // pause
@@ -66,7 +67,7 @@ def run(p, name, opts):
     click("#lay"); shot("layers-panel", 2)
     page.evaluate("() => document.querySelector('#scrim').click()")
     page.wait_for_timeout(500)
-    click('[data-pf="past"]')
+    click('[data-pf="now"]')
     page.evaluate("() => document.querySelector('#handle').dispatchEvent(new PointerEvent('pointerup'))")
     shot("forecast-sheet", 4)
     log["manifest"] = page.evaluate("""async () => { try { const m = await (await fetch('data/manifest.json?x=' + Date.now())).json();

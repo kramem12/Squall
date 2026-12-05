@@ -31,10 +31,10 @@ jobs:
       - name: Decide whether the maps need rebuilding
         id: plan
         run: |
-          # A push that only changes the app reuses the published maps; anything touching
-          # the map code, and every scheduled or manual run, rebuilds them with fresh data.
+          # A push that only changes the app (or the site check) reuses the published maps; anything
+          # touching the map code, and every scheduled or manual run, rebuilds them with fresh data.
           if [ "${{ github.event_name }}" = "push" ] && git cat-file -e "${{ github.event.before }}" 2>/dev/null \
-             && ! git diff --name-only "${{ github.event.before }}" "${{ github.sha }}" | grep -qE '^(scripts/|\.github/)'; then
+             && ! git diff --name-only "${{ github.event.before }}" "${{ github.sha }}" | grep -qE '^(scripts/build_forecast\.py|scripts/requirements\.txt|\.github/)'; then
             echo "reuse=1" >> "$GITHUB_OUTPUT"; echo "App-only change: reusing the published maps"
           fi
 

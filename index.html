@@ -125,7 +125,7 @@ input[type=range]{width:140px;accent-color:var(--blue)}
 
 <div id="top">
   <button class="pill" id="play" aria-label="Play or pause"><span id="pi">❚❚</span><span id="ptime">Now</span></button>
-  <div id="pf"><button data-pf="past" class="on">Past</button><button data-pf="future">Future</button><button data-pf="week">7 days</button></div>
+  <div id="pf"><button data-pf="now" class="on" title="Last hour of radar + next 2 hours">2 hr</button><button data-pf="week">7 days</button></div>
 </div>
 <div id="ticks"></div>
 <div id="quick">
@@ -198,7 +198,7 @@ const state = {
   set: Object.assign({ opacity: 0.7, units: 'imperial', base: 'dark' }, store.get('settings', {})),
   spot: store.get('spot', { lat: 42.33, lon: -83.05, name: 'Detroit, MI' }),
   favs: store.get('favs', []),
-  me: null, mode: 'past',
+  me: null, mode: 'now',
 };
 if (state.ov.temps && state.ov.qpf) state.ov.qpf = false;
 const save = () => { store.set('tempStyle', state.tempStyle); store.set('windPrev', state.windPrev); store.set('qpfDay', state.qpfDay); store.set('layer', state.layer); store.set('ov', state.ov); store.set('wcat', state.wcat); store.set('streamLevel', state.streamLevel); store.set('settings', state.set); };
@@ -222,10 +222,12 @@ const tile = (name, attribution) => L.tileLayer(`${IEM}${name}/{z}/{x}/{y}.png?_
 let stamp = Date.now();
 const PAST = [50, 40, 30, 20, 10, 0].map((m) => ({ label: m ? `−${m} min` : 'Now', t: -m, layer: tile(`nexrad-n0q-900913${m ? '-m' + String(m).padStart(2, '0') + 'm' : ''}`, 'Radar: NOAA NEXRAD via IEM') }));
 const FUTURE = [0, 15, 30, 45, 60, 90, 120].map((m) => m === 0 ? PAST[PAST.length - 1] :
-  ({ label: `+${m} min`, t: m, fut: true, layer: tile(`hrrr::REFD-F${String(m).padStart(4, '0')}-0`, 'Future radar: NOAA HRRR via IEM') }));
+  ({ label: m < 60 ? `+${m} min` : `+${m / 60} hr`, t: m, fut: true, layer: tile(`hrrr::REFD-F${String(m).padStart(4, '0')}-0`, 'Future radar: NOAA HRRR via IEM') }));
 const SAT = [{ label: 'Satellite', t: 0, layer: tile('goes-ir-4km-900913', 'Satellite: NOAA GOES via IEM') }];
 let frames = PAST, frame = PAST.length - 1, playing = true, timer = null;
 const allFrames = [...PAST, ...FUTURE.slice(1), ...SAT];
+const NOWF = [...PAST, ...FUTURE.slice(1)];      // "2 hr": the last 50 minutes of real radar, then 2 hours of HRRR future radar
+const NOW_I = PAST.length - 1;
 function clock(t) { return new Date(Date.now() + t * 60000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
 function showFrame() {
   allFrames.forEach((f) => f.layer.setOpacity(frames.includes(f) && frames[frame] === f ? state.set.opacity : 0));
@@ -237,6 +239,7 @@ function showFrame() {
     : `${f.label} · ${clock(f.t)}`;
   showWapi(); showBuilt(); drawModel();
   if (needGrid() && (frames === MODEL || (windGrid && windGrid.built && Math.abs(windGrid.t - Date.now() / 1000) > 5400))) gridFollowsSlider();
+  if (frames === NOWF) { $('#model').style.display = f.fut ? 'block' : 'none'; $('#model').textContent = 'Future radar: HRRR model forecast'; }
   if (frames === MODEL) $('#model').textContent = f.built ? builtNote(f) : f.wapi
     ? 'Forecast precipitation map (WeatherAPI.com), not real radar. Hourly for 3 days, then the NWS blend.'
     : `${model && model.src === 'best' ? 'Global forecast model' : 'NWS National Blend of Models'} precipitation, days 3–7, 3-hourly. Less certain each day out.`;
@@ -253,17 +256,18 @@ function setLayer() {
     prepareWeek().then(() => { if (state.layer === 'radar' && state.mode === 'week') setLayer(); });
     return;
   }
-  frames = state.layer === 'sat' ? SAT : radar ? (state.mode === 'future' ? FUTURE : week ? MODEL : PAST) : [];
+  frames = state.layer === 'sat' ? SAT : radar ? (week ? MODEL : NOWF) : [];
   $('#pf').style.display = radar ? 'flex' : 'none';
   $('#play').style.visibility = frames.length ? 'visible' : 'hidden';
   $('#ticks').style.display = frames.length > 1 ? 'flex' : 'none';
-  $('#model').style.display = radar && state.mode !== 'past' ? 'block' : 'none';
+  $('#model').style.display = week ? 'block' : 'none';
   $('#model').textContent = 'Future radar is the HRRR model forecast';
   if (!frames.length) { drawModel(); return; }
   frames.forEach((f) => f.layer && f.layer.addTo(map));
-  if (frame >= frames.length) frame = state.mode === 'past' ? frames.length - 1 : 0;
+  if (frame >= frames.length) frame = week ? 0 : NOW_I;
   if (frames.length > 1) {
-    const fut = state.mode !== 'past', grad = fut ? 'linear-gradient(90deg,#fff,#ffd23f)' : 'linear-gradient(90deg,rgba(255,255,255,.35),#fff)';
+    const nowAt = (NOW_I / (NOWF.length - 1) * 100).toFixed(1);   // where "now" sits on the 2 hr track: grey past, white now, yellow future
+    const grad = week ? 'linear-gradient(90deg,#fff,#ffd23f)' : `linear-gradient(90deg,rgba(255,255,255,.35),#fff ${nowAt}%,#ffd23f ${nowAt}%,#ffd23f)`;
     $('#ticks').innerHTML = `<span>${frames[0].label}</span><input type="range" id="scrub" min="0" max="${frames.length - 1}" step="1" value="${frame}" aria-label="Scroll through radar frames" style="--trk:${grad}"><span>${frames[frames.length - 1].label}</span>`;
     const sc = $('#scrub');
     const pause = () => { if (playing) { playing = false; clearInterval(timer); $('#pi').textContent = '▶'; } };
@@ -277,7 +281,7 @@ function setLayer() {
 }
 document.querySelectorAll('[data-pf]').forEach((b) => b.onclick = () => {
   state.mode = b.dataset.pf; document.querySelectorAll('[data-pf]').forEach((x) => x.classList.toggle('on', x === b));
-  frame = state.mode === 'past' ? PAST.length - 1 : 0; setLayer(); if (needGrid()) gridFollowsSlider();
+  frame = state.mode === 'week' ? 0 : NOW_I; setLayer(); if (needGrid()) gridFollowsSlider();
 });
 document.addEventListener('keydown', (e) => {
   if (frames.length < 2 || /INPUT|TEXTAREA/.test(e.target.tagName) && e.target.id !== 'scrub') return;
