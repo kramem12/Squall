@@ -533,12 +533,15 @@ function paintGrid(values, colorAt, alpha) {
   for (let i = 0; i < g.nx * g.ny; i++) { const c = g.ok[i] ? colorAt(values[i]) : null;
     if (c) { im.data[i * 4] = c[0]; im.data[i * 4 + 1] = c[1]; im.data[i * 4 + 2] = c[2]; im.data[i * 4 + 3] = c[3] ?? 255; } }
   oc.putImageData(im, 0, 0);
-  shadeCtx.imageSmoothingEnabled = true; shadeCtx.globalAlpha = alpha;
+  // upscale 4x with smoothing first, so zoomed-in shading is soft rather than blocky
+  const up = document.createElement('canvas'), K = 4; up.width = g.nx * K; up.height = g.ny * K;
+  const uc = up.getContext('2d'); uc.imageSmoothingEnabled = true; uc.imageSmoothingQuality = 'high'; uc.drawImage(off, 0, 0, up.width, up.height);
+  shadeCtx.imageSmoothingEnabled = true; shadeCtx.imageSmoothingQuality = 'high'; shadeCtx.globalAlpha = alpha;
   const dLat = g.dLat || g.d, step = 12;                 // draw in bands so the map's north-south stretch stays right
   for (let r = 0; r < g.ny; r += step) {
     const r1 = Math.min(g.ny, r + step);
     const tl = map.latLngToContainerPoint([g.lat0 - (r - 0.5) * dLat, g.lon0 - g.d / 2]), br = map.latLngToContainerPoint([g.lat0 - (r1 - 0.5) * dLat, g.lon0 + (g.nx - 0.5) * g.d]);
-    shadeCtx.drawImage(off, 0, r, g.nx, r1 - r, tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+    shadeCtx.drawImage(up, 0, r * K, g.nx * K, (r1 - r) * K, tl.x, tl.y, br.x - tl.x, br.y - tl.y);
   }
   shadeCtx.globalAlpha = 1;
 }
