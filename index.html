@@ -203,20 +203,24 @@ function showFrame() {
   $('#ptime').textContent = state.layer === 'sat' ? 'Satellite' : f.model
     ? new Date(f.time * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric' }) + (f.label === 'Now' ? ' · Now' : '')
     : `${f.label} · ${clock(f.t)}`;
-  drawModel();
+  showWapi(); drawModel();
+  if (frames === MODEL) $('#model').textContent = f.wapi
+    ? 'Forecast precipitation map (WeatherAPI.com), not real radar. Hourly for 3 days, then the NWS blend.'
+    : `${model && model.src === 'best' ? 'Global forecast model' : 'NWS National Blend of Models'} precipitation, days 3–7, 3-hourly. Less certain each day out.`;
   const sc = $('#scrub'); if (sc && +sc.value !== frame) sc.value = frame;
 }
 function setLayer() {
   allFrames.forEach((f) => map.removeLayer(f.layer));
   clearInterval(timer);
   const radar = state.layer === 'radar', week = radar && state.mode === 'week';
-  if (week && !MODEL.length) { frames = []; drawModel(); $('#ptime').textContent = 'Loading 7 days…'; loadModel(true).then(() => MODEL.length && setLayer()); return; }
+  wLayers.forEach((l) => map.removeLayer(l));
+  if (week && (!MODEL.length || MODEL[0].time < Math.floor(Date.now() / 3600000) * 3600)) { MODEL.splice(0, MODEL.length, ...tileFrames()); loadModel(true); }
   frames = state.layer === 'sat' ? SAT : radar ? (state.mode === 'future' ? FUTURE : week ? MODEL : PAST) : [];
   $('#pf').style.display = radar ? 'flex' : 'none';
   $('#play').style.visibility = frames.length ? 'visible' : 'hidden';
   $('#ticks').style.display = frames.length > 1 ? 'flex' : 'none';
   $('#model').style.display = radar && state.mode !== 'past' ? 'block' : 'none';
-  $('#model').textContent = week ? `${model && model.src === 'best' ? 'Global forecast model' : 'NWS National Blend of Models'} precipitation, not real radar: rain green → red, snow blue. Hourly to 36 h, then 3-hourly. Less certain each day out.` : 'Future radar is the HRRR model forecast';
+  $('#model').textContent = 'Future radar is the HRRR model forecast';
   if (!frames.length) { drawModel(); return; }
   frames.forEach((f) => f.layer && f.layer.addTo(map));
   if (frame >= frames.length) frame = state.mode === 'past' ? frames.length - 1 : 0;
@@ -230,7 +234,7 @@ function setLayer() {
     ['pointerdown', 'touchstart', 'mousedown', 'dblclick', 'wheel'].forEach((ev) => sc.addEventListener(ev, (e) => e.stopPropagation(), { passive: true }));
   } else $('#ticks').innerHTML = '';
   $('#play').querySelector('#pi').style.display = frames.length > 1 ? '' : 'none';
-  if (playing && frames.length > 1) timer = setInterval(() => { frame = (frame + 1) % frames.length; showFrame(); }, week ? 320 : 750);
+  if (playing && frames.length > 1) timer = setInterval(() => { frame = (frame + 1) % frames.length; showFrame(); }, week ? 550 : 750);
   showFrame();
 }
 document.querySelectorAll('[data-pf]').forEach((b) => b.onclick = () => {
@@ -259,6 +263,27 @@ function fitCanvas(c, cx) {
 const mcv = paneCanvas('modelPane', 355), mctx = mcv.getContext('2d'), mimg = document.createElement('canvas'), miCtx = mimg.getContext('2d');
 let model = null, modelReq = 0, MODEL = [];
 const GN = 15;
+// Hours 0–72: WeatherAPI.com hourly forecast precipitation tiles (sharp, nationwide, no key).
+const WAPI_HOURS = 72;
+const wapiUrl = (t) => { const d = new Date(t * 1000), p = (n) => String(n).padStart(2, '0');
+  return `https://weathermaps.weatherapi.com/precip/tiles/${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}${p(d.getUTCHours())}/{z}/{x}/{y}.png`; };
+const wLayers = new Map();
+function tileFrames() {
+  const h0 = Math.floor(Date.now() / 3600000) * 3600;
+  return Array.from({ length: WAPI_HOURS + 1 }, (_, j) => ({ wapi: true, time: h0 + j * 3600, label: j ? `+${j} h` : 'Now' }));
+}
+function wLayer(f) {
+  if (!wLayers.has(f.time)) wLayers.set(f.time, L.tileLayer(wapiUrl(f.time), { pane: 'wx', opacity: 0, maxNativeZoom: 6, maxZoom: 19,
+    attribution: 'Forecast precipitation: <a href="https://www.weatherapi.com/" target="_blank" rel="noopener">WeatherAPI.com</a>' }));
+  return wLayers.get(f.time);
+}
+function showWapi() {
+  const want = frames === MODEL ? [0, 1, 2].map((k) => frames[frame + k]).filter((f) => f && f.wapi) : [];
+  wLayers.forEach((l, t) => { if (!want.some((f) => f.time === t) && map.hasLayer(l)) map.removeLayer(l); });
+  want.forEach((f, k) => { const l = wLayer(f); if (!map.hasLayer(l)) l.addTo(map); l.setOpacity(k === 0 && f === frames[frame] ? state.set.opacity : 0); });
+  if (wLayers.size > 40) [...wLayers.keys()].slice(0, 20).forEach((t) => { if (!want.some((f) => f.time === t)) { map.removeLayer(wLayers.get(t)); wLayers.delete(t); } });
+}
+// Days 3–7: NWS National Blend of Models from Open-Meteo, as a grid over the map view.
 async function loadModel(force) {
   const b = map.getBounds(), z = map.getZoom();
   if (!force && model && model.bounds.contains(b) && Math.abs(model.zoom - z) < 2) return;
@@ -266,29 +291,25 @@ async function loadModel(force) {
   for (let i = 0; i < GN; i++) { lats.push(pb.getSouth() + (pb.getNorth() - pb.getSouth()) * i / (GN - 1)); lons.push(pb.getWest() + (pb.getEast() - pb.getWest()) * i / (GN - 1)); }
   const pts = []; lats.forEach((la) => lons.forEach((lo) => pts.push([la, lo])));
   const q = `https://api.open-meteo.com/v1/forecast?latitude=${pts.map((p) => p[0].toFixed(2))}&longitude=${pts.map((p) => (((p[1] + 540) % 360) - 180).toFixed(2))}&hourly=precipitation,snowfall&forecast_days=8&timeformat=unixtime`;
-  // National Blend of Models (NWS's calibrated blend of 100+ models) first; best available global model where NBM has no data.
   const fetchModel = async (models) => { const d = await getJSON(q + (models ? `&models=${models}` : '')); return Array.isArray(d) ? d : [d]; };
-  const filled = (list) => list.filter((x) => x.hourly.precipitation.slice(0, 48).some((v) => v != null)).length / list.length;
   try {
     let list, src = 'nbm';
-    try { list = await fetchModel('ncep_nbm_conus'); if (filled(list) < 0.5) throw 0; } catch { list = await fetchModel(''); src = 'best'; }
-    if (src === 'nbm' && filled(list) < 1) { try { const g = await fetchModel(''); list = list.map((x, i) => x.hourly.precipitation.slice(0, 48).some((v) => v != null) ? x : g[i]); } catch {} }
+    try { list = await fetchModel('ncep_nbm_conus');
+      if (list.filter((x) => x.hourly.precipitation.slice(72, 168).some((v) => v != null)).length < list.length * 0.5) throw 0;
+    } catch { list = await fetchModel(''); src = 'best'; }
     if (id !== modelReq) return;
-    const times = list[0].hourly.time;
-    const start = Math.max(0, times.findIndex((t) => t * 1000 >= Date.now() - 30 * 60000));
+    const times = list[0].hourly.time, h0 = Math.floor(Date.now() / 3600000) * 3600;
     model = { bounds: pb, zoom: z, lats, lons, src, pr: list.map((x) => x.hourly.precipitation), sn: list.map((x) => x.hourly.snowfall) };
-    const keep = MODEL.length && frames === MODEL ? MODEL[frame]?.time : null;
-    // hourly for the first 36 h (where the blend is hourly), then every 3 h out to 7 days
-    const next = [];
-    for (let j = 0; start + j < times.length && j <= 168; j += j < 36 ? 1 : 3) {
-      next.push({ model: true, time: times[start + j], idx: start + j, span: j < 36 ? 1 : 3,
-        label: j === 0 ? 'Now' : j < 48 ? `+${j} h` : `+${(j / 24).toFixed(j % 24 ? 1 : 0)} d` });
-    }
-    next[next.length - 1].label = `+${Math.round((next[next.length - 1].idx - start) / 24)} days`;
-    MODEL.splice(0, MODEL.length, ...next);
+    const keep = frames === MODEL ? MODEL[frame]?.time : null;
+    const ext = [];
+    times.forEach((t, i) => { const h = Math.round((t - h0) / 3600);
+      if (h > WAPI_HOURS && h <= 168 && h % 3 === 0) ext.push({ model: true, time: t, idx: i, span: 3, label: `+${(h / 24).toFixed(h % 24 ? 1 : 0)} d` }); });
+    if (ext.length) ext[ext.length - 1].label = '+7 days';
+    const tiles = MODEL.filter((f) => f.wapi);
+    MODEL.splice(0, MODEL.length, ...(tiles.length ? tiles : tileFrames()), ...ext);
     if (keep != null) frame = Math.max(0, MODEL.findIndex((f) => f.time === keep));
     if (frames === MODEL && (!$('#scrub') || +$('#scrub').max !== MODEL.length - 1)) setLayer(); else drawModel();
-  } catch { toast('7-day forecast unavailable right now'); }
+  } catch { toast('Days 3–7 unavailable right now; showing 3 days'); }
 }
 function precipColor(mm, snow) {
   if (!(mm >= 0.1)) return [0, 0, 0, 0];
