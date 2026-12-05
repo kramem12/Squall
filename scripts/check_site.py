@@ -1,14 +1,22 @@
 #!/usr/bin/env python3
-"""Open the published site in a headless browser, click through the main features,
-take screenshots and record errors, so changes can be checked without a phone.
+"""Deep check of the published site in a headless browser (iPhone and desktop sizes).
+
+- Screenshots of every main view and control.
+- Functional tests of the buttons, menus, legends and keys (pass/fail with details).
+- A flicker test: samples the radar many times a second while it plays and reports any
+  sudden drop in how much radar is on screen (a "flash").
+- Data checks on the published manifest (frame spacing, estimate flags, freshness).
 
 Usage: python scripts/check_site.py SITE_URL OUTPUT_DIR
 """
+import io
 import json
 import os
 import sys
 import time
 
+import numpy as np
+from PIL import Image
 from playwright.sync_api import sync_playwright
 
 SITE = sys.argv[1].rstrip("/") + "/"
@@ -23,56 +31,166 @@ DEVICES = {
 }
 
 
+def radar_amount(png_bytes):
+    """Share of pixels that look like radar/precipitation colours (saturated), ignoring the grey basemap."""
+    a = np.asarray(Image.open(io.BytesIO(png_bytes)).convert("RGB")).astype(np.int16)
+    sat = a.max(-1) - a.min(-1)
+    return float((sat > 60).mean())
+
+
 def run(p, name, opts):
-    log = {"console_errors": [], "page_errors": [], "failed_requests": [], "steps": []}
+    log = {"tests": [], "console_errors": [], "page_errors": [], "failed_requests": [], "steps": [], "flicker": {}}
     browser = p.chromium.launch()
-    ctx = browser.new_context(timezone_id="America/New_York", locale="en-US", geolocation={"latitude": 42.33, "longitude": -83.05}, permissions=["geolocation"], **opts)
+    ctx = browser.new_context(timezone_id="America/New_York", locale="en-US",
+                              geolocation={"latitude": 42.33, "longitude": -83.05}, permissions=["geolocation"], **opts)
     page = ctx.new_page()
     page.on("console", lambda m: m.type in ("error", "warning") and log["console_errors"].append(f"{m.type}: {m.text}"[:400]))
     page.on("pageerror", lambda e: log["page_errors"].append(str(e)[:400]))
     page.on("response", lambda r: r.status >= 400 and log["failed_requests"].append(f"{r.status} {r.url}"[:300]))
-    page.on("requestfailed", lambda r: log["failed_requests"].append(f"failed {r.url} {r.failure}"[:300]))
 
     def shot(label, wait=0):
         if wait:
-            page.wait_for_timeout(wait * 1000)
+            page.wait_for_timeout(int(wait * 1000))
         path = f"{name}-{len(log['steps']):02d}-{label}.png"
         page.screenshot(path=os.path.join(OUT, path))
         log["steps"].append(path)
+
+    def test(label, fn):
+        try:
+            ok, detail = fn()
+        except Exception as e:
+            ok, detail = False, f"error: {e}"[:300]
+        log["tests"].append({"test": label, "ok": bool(ok), "detail": str(detail)[:300]})
+
+    js = page.evaluate
 
     def click(sel):
         try:
             page.click(sel, timeout=5000)
         except Exception as e:
-            log["page_errors"].append(f"could not click {sel}: {e}"[:300])
+            log["page_errors"].append(f"could not click {sel}: {str(e)[:150]}")
+
+    text = lambda sel: js(f"() => (document.querySelector({json.dumps(sel)}) || {{}}).textContent || ''")
+    has_class = lambda sel, c: js(f"() => !!document.querySelector({json.dumps(sel)})?.classList.contains({json.dumps(c)})")
+    visible = lambda sel: js(f"() => {{ const e = document.querySelector({json.dumps(sel)}); if (!e) return false; const s = getComputedStyle(e); return s.display !== 'none' && s.visibility !== 'hidden' && e.getBoundingClientRect().height > 0; }}")
+    scrub_to = lambda frac: js(f"() => {{ const s = document.querySelector('#scrub'); if (!s) return null; s.value = Math.round(s.max * {frac}); s.dispatchEvent(new Event('input')); return [+s.value, +s.max]; }}")
+    count = lambda sel: js(f"() => document.querySelectorAll({json.dumps(sel)}).length")
+
+    def flicker(label, seconds=8):
+        """Play and sample the screen; report the biggest drop in radar between two samples in a row."""
+        if text("#pi").strip() == "▶":
+            click("#play")
+        page.wait_for_timeout(2500)          # let the first frames load
+        vals, t0 = [], time.time()
+        clip = {"x": 0, "y": 0, "width": opts["viewport"]["width"] - 60, "height": opts["viewport"]["height"] - 330}
+        while time.time() - t0 < seconds:
+            vals.append(radar_amount(page.screenshot(clip=clip)))
+        v = np.array(vals)
+        drops = [(v[i] - v[i + 1]) / v[i] for i in range(len(v) - 1) if v[i] > 0.002]
+        log["flicker"][label] = {"samples": len(v), "mean_radar": round(float(v.mean()), 4),
+                                 "worst_drop": round(max(drops), 3) if drops else 0.0,
+                                 "flash_like": int(sum(d > 0.5 for d in drops))}
+        if text("#pi").strip() != "▶":
+            click("#play")                     # pause again
 
     page.goto(SITE + f"?check={int(time.time())}", wait_until="load", timeout=60000)
-    shot("start", 10)
-    page.evaluate("() => { const s = document.querySelector('#scrub'); if (!s) return; document.querySelector('#play').click(); s.value = s.max; s.dispatchEvent(new Event('input')); }")
-    shot("2hr-future", 6)
-    click('[data-pf="week"]'); shot("7day-now", 10)
-    page.evaluate("""() => { const s = document.querySelector('#scrub'); if (!s) return;
-        document.querySelector('#play').click();                 // pause
-        s.value = Math.round(s.max * 0.25); s.dispatchEvent(new Event('input')); }""")
-    shot("7day-hrrr", 6)
-    page.evaluate("""() => { const s = document.querySelector('#scrub'); if (!s) return; s.value = Math.round(s.max * 0.7); s.dispatchEvent(new Event('input')); }""")
-    shot("7day-ecmwf", 6)
-    click("#qTemp"); shot("temps-on", 6)
-    click("#lay"); page.wait_for_timeout(600); click('[data-ts="both"]')
-    page.evaluate("() => document.querySelector('#scrim').click()"); shot("temps-shaded", 5)
-    click("#qWind"); shot("wind-off", 3)
-    click("#qRain"); shot("rain-totals-7day", 8)
-    page.evaluate("""() => { const s = document.querySelector('#scrub'); if (!s) return; s.value = Math.round(s.max * 0.95); s.dispatchEvent(new Event('input')); }""")
-    shot("rain-totals-7day-end", 6)
-    click("#lay"); shot("layers-panel", 2)
-    page.evaluate("() => document.querySelector('#scrim').click()")
-    page.wait_for_timeout(500)
-    click('[data-pf="now"]')
-    page.evaluate("() => document.querySelector('#handle').dispatchEvent(new PointerEvent('pointerup'))")
-    shot("forecast-sheet", 4)
-    log["manifest"] = page.evaluate("""async () => { try { const m = await (await fetch('data/manifest.json?x=' + Date.now())).json();
-        return { generated: new Date(m.generated * 1000).toISOString(), runs: m.runs, errors: m.errors,
-                 frames: m.frames.length, wide: (m.wide || []).length }; } catch (e) { return String(e); } }""")
+    page.wait_for_timeout(9000)
+    shot("start")
+    test("page loaded without script errors", lambda: (not log["page_errors"], log["page_errors"][:2]))
+    test("forecast panel filled in", lambda: (text("#temp").strip() not in ("", "--"), text("#temp") + " " + text("#place")))
+    test("location button shows 'on you' after locating", lambda: (has_class("#me", "here"), js("() => document.querySelector('#me').className")))
+
+    # ---- 6 hr view
+    if not has_class('[data-pf="now"]', "on"):
+        click('[data-pf="now"]'); page.wait_for_timeout(2000)
+    test("6 hr: timeline ends", lambda: (text("#ticks span:first-child").startswith("−") and "hr" in text("#ticks span:last-child"),
+                                         text("#ticks span:first-child") + " … " + text("#ticks span:last-child")))
+    n6 = js("() => +(document.querySelector('#scrub')?.max || 0) + 1")
+    test("6 hr: has 5-minute frames (60+)", lambda: (n6 >= 60, f"{n6} frames"))
+    scrub_to(0.9); page.wait_for_timeout(1500)
+    test("6 hr: future frame shows a time", lambda: (any(x in text("#ptime") for x in ("AM", "PM")), text("#ptime")))
+    shot("6hr-future")
+    test("6 hr: radar colour key shown", lambda: (visible("#model .rkey"), text("#model")))
+    flicker("6hr")
+
+    # ---- 7 days
+    click('[data-pf="week"]'); page.wait_for_timeout(9000)
+    n7 = js("() => +(document.querySelector('#scrub')?.max || 0) + 1")
+    test("7 days: frames loaded (150+ with 15-minute steps)", lambda: (n7 >= 150, f"{n7} frames"))
+    test("7 days: key has rain, snow and ice", lambda: (all(w in text("#model") for w in ("Rain", "Snow", "Ice")), text("#model")))
+    est = []
+    for frac in (0.05, 0.1, 0.2, 0.3, 0.5, 0.8):
+        scrub_to(frac); page.wait_for_timeout(400); est.append(text("#ptime"))
+    test("7 days: some frames marked 'est.'", lambda: (any("est." in e for e in est), est))
+    scrub_to(0.12); shot("7day-hrrr", 3)
+    scrub_to(0.7); shot("7day-ecmwf", 3)
+    flicker("7day")
+
+    # ---- buttons, keys and legend
+    click("#qTemp"); page.wait_for_timeout(5000)
+    test("temperature on: key opens under its button", lambda: (has_class("#qLegT", "open"), text("#qLegT")[:30]))
+    test("temperature on: legend folds", lambda: (has_class("#legend", "min"), js("() => document.querySelector('#legend').className")))
+    shot("temps-on")
+    click("#qRain"); page.wait_for_timeout(5000)
+    test("rain on turns temperature off", lambda: (not has_class("#qTemp", "on") and has_class("#qRain", "on"),
+                                                   "temp on=%s rain on=%s" % (has_class("#qTemp", "on"), has_class("#qRain", "on"))))
+    test("rain key open, temperature key closed", lambda: (has_class("#qLegR", "open") and not has_class("#qLegT", "open"), ""))
+    shot("rain-totals-7day")
+    click("#legend"); page.wait_for_timeout(600)
+    test("opening the legend folds the rain key and shows the arrow tab", lambda: (not has_class("#qLegR", "open") and visible("#keytab"), ""))
+    shot("legend-open")
+    click("#keytab"); page.wait_for_timeout(600)
+    test("arrow tab brings the key back and folds the legend",
+         lambda: (has_class("#qLegR", "open") and has_class("#legend", "min") and not visible("#keytab"), ""))
+    click("#qWind"); page.wait_for_timeout(800)
+    test("wind button turns wind off", lambda: (not has_class("#qWind", "on"), ""))
+    click("#qWind"); page.wait_for_timeout(800)
+    test("wind button turns wind back on", lambda: (has_class("#qWind", "on"), ""))
+
+    # ---- layers menu
+    click("#lay"); page.wait_for_timeout(700)
+    test("layers menu opens with a Done button", lambda: (has_class("#layers", "open") and visible("#lclose"), ""))
+    shot("layers-panel")
+    js("() => document.querySelector('[data-u=\"metric\"]').click()"); page.wait_for_timeout(500)
+    test("metric units change the rain key to mm", lambda: ("mm" in text("#qLegR"), text("#qLegR")[:20]))
+    js("() => document.querySelector('[data-u=\"imperial\"]').click()"); page.wait_for_timeout(300)
+    click("#lclose"); page.wait_for_timeout(600)
+    test("Done closes the layers menu", lambda: (not has_class("#layers", "open"), ""))
+
+    # ---- picking a spot and saving it
+    before = text("#place")
+    size = opts["viewport"]
+    page.mouse.click(size["width"] * 0.35, size["height"] * 0.35, button="right")     # right-click = long-press
+    page.wait_for_timeout(4000)
+    test("long-press / right-click picks a new spot", lambda: (text("#place") != before, f"{before} -> {text('#place')}"))
+    click("#star"); page.wait_for_timeout(500)
+    test("star saves the place", lambda: (text("#star").strip() == "★" and "Saved places" in text("#favwrap"), text("#favwrap")[:60]))
+    click("#star")
+
+    # ---- forecast panel
+    click('[data-pf="now"]'); page.wait_for_timeout(1500)
+    js("() => document.querySelector('#handle').dispatchEvent(new PointerEvent('pointerup'))")
+    page.wait_for_timeout(1500)
+    test("forecast panel opens with hourly, 10-day and graphs", lambda: (
+        count("#hours .hr") >= 20 and count("#days .day") >= 7 and count("#graphs svg") == 3,
+        "hours=%s days=%s graphs=%s" % (count("#hours .hr"), count("#days .day"), count("#graphs svg"))))
+    shot("forecast-sheet")
+
+    # ---- published data
+    m = js("""async () => { try { return await (await fetch('data/manifest.json?x=' + Date.now())).json(); } catch (e) { return null; } }""")
+    if m:
+        ft = sorted(f["t"] for f in m["frames"])
+        gaps = sorted(set(b - a for a, b in zip(ft, ft[1:])))
+        nt = sorted(f["t"] for f in m.get("now", []))
+        ngaps = sorted(set(b - a for a, b in zip(nt, nt[1:])))
+        log["manifest"] = {"generated": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(m["generated"])), "runs": m.get("runs"),
+                           "errors": m.get("errors"), "frames": len(ft), "est_frames": sum(1 for f in m["frames"] if f.get("interp")),
+                           "frame_gaps_min": [g // 60 for g in gaps][:8], "now_frames": len(nt), "now_gaps_min": [g // 60 for g in ngaps][:5],
+                           "wx_grids": len(m.get("wx", []))}
+        test("data: no build errors", lambda: (not m.get("errors"), m.get("errors")))
+        test("data: 7-day frames 15 min apart at first", lambda: (bool(gaps) and gaps[0] == 900, [g // 60 for g in gaps][:6]))
+        test("data: 6-hour frames every 5 minutes", lambda: (bool(ngaps) and ngaps[0] == 300, [g // 60 for g in ngaps][:5]))
+        test("data: maps are fresh (under 4 h old)", lambda: (time.time() - m["generated"] < 4 * 3600, log["manifest"]["generated"]))
     browser.close()
     return log
 
@@ -86,4 +204,8 @@ with sync_playwright() as p:
 
 with open(os.path.join(OUT, "report.json"), "w") as f:
     json.dump(report, f, indent=2)
-print(json.dumps(report, indent=2)[:4000])
+for name, r in report["runs"].items():
+    print("==", name)
+    for t in r.get("tests", []):
+        print(("PASS " if t["ok"] else "FAIL ") + t["test"], "-", t["detail"][:120])
+    print("flicker", r.get("flicker"), "errors", r.get("page_errors"))
