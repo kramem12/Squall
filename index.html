@@ -78,6 +78,7 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
 .qleg .k{position:relative;height:var(--h);margin-left:2px}
 .qleg .bar{position:absolute;left:0;top:0;bottom:0;width:9px;height:auto;min-width:0;flex:none;border-radius:5px}   /* override the forecast panel's .bar */
 .qleg .lab{position:absolute;right:0;transform:translateY(-50%);font-size:9.5px;line-height:1;color:#dbe2ea;font-variant-numeric:tabular-nums;white-space:nowrap}
+.fade{transition:opacity var(--fade,.4s) linear}       /* frames blend into each other */
 .windmk{opacity:var(--opWind,1)}.tmpmk{opacity:var(--opTemp,1)}
 .tmp{font-weight:800;font-size:13px;text-shadow:0 0 3px #000,0 0 3px #000,0 0 2px #000;white-space:nowrap;pointer-events:none}
 #qpfp{display:none}
@@ -256,10 +257,10 @@ function setBase() { base.forEach((l) => map.removeLayer(l)); base = BASES[state
 
 // ---------- layer: radar past/future, satellite ----------
 map.createPane('wx').style.zIndex = 350;
-const tile = (name, attribution) => L.tileLayer(`${IEM}${name}/{z}/{x}/{y}.png?_={stamp}`, { pane: 'wx', opacity: 0, maxNativeZoom: 12, maxZoom: 19, stamp: () => stamp, attribution });
+const tile = (name, attribution) => L.tileLayer(`${IEM}${name}/{z}/{x}/{y}.png?_={stamp}`, { pane: 'wx', className: 'fade', opacity: 0, maxNativeZoom: 12, maxZoom: 19, stamp: () => stamp, attribution });
 let stamp = Date.now();
-const PAST = [50, 40, 30, 20, 10, 0].map((m) => ({ label: m ? `−${m} min` : 'Now', t: -m, layer: tile(`nexrad-n0q-900913${m ? '-m' + String(m).padStart(2, '0') + 'm' : ''}`, 'Radar: NOAA NEXRAD via IEM') }));
-const FUTURE = [0, 15, 30, 45, 60, 90, 120].map((m) => m === 0 ? PAST[PAST.length - 1] :
+const PAST = [50, 45, 40, 35, 30, 25, 20, 15, 10, 5, 0].map((m) => ({ label: m ? `−${m} min` : 'Now', t: -m, layer: tile(`nexrad-n0q-900913${m ? '-m' + String(m).padStart(2, '0') + 'm' : ''}`, 'Radar: NOAA NEXRAD via IEM') }));
+const FUTURE = [0, 15, 30, 45, 60, 75, 90, 105, 120].map((m) => m === 0 ? PAST[PAST.length - 1] :
   ({ label: m < 60 ? `+${m} min` : `+${m / 60} hr`, t: m, fut: true, layer: tile(`hrrr::REFD-F${String(m).padStart(4, '0')}-0`, 'Future radar: NOAA HRRR via IEM') }));
 const SAT = [{ label: 'Satellite', t: 0, layer: tile('goes-ir-4km-900913', 'Satellite: NOAA GOES via IEM') }];
 let frames = PAST, frame = PAST.length - 1, playing = true, timer = null;
@@ -316,11 +317,19 @@ function setLayer() {
     const sc = $('#scrub');
     const pause = () => { if (playing) { playing = false; clearInterval(timer); $('#pi').textContent = '▶'; } };
     sc.addEventListener('pointerdown', pause); sc.addEventListener('touchstart', pause, { passive: true });
-    sc.oninput = () => { pause(); frame = +sc.value; showFrame(); };
+    sc.oninput = () => { pause(); document.documentElement.style.setProperty('--fade', '120ms'); frame = +sc.value; showFrame(); };
     ['pointerdown', 'touchstart', 'mousedown', 'dblclick', 'wheel'].forEach((ev) => sc.addEventListener(ev, (e) => e.stopPropagation(), { passive: true }));
   } else $('#ticks').innerHTML = '';
   $('#play').querySelector('#pi').style.display = frames.length > 1 ? '' : 'none';
-  if (playing && frames.length > 1) timer = setInterval(() => { frame = (frame + 1) % frames.length; showFrame(); }, week ? 600 : 750);
+  if (playing && frames.length > 1) {
+    const step = week ? 550 : 420;
+    document.documentElement.style.setProperty('--fade', `${Math.round(step * 0.9)}ms`);
+    let hold = 0;
+    timer = setInterval(() => {
+      if (frame === frames.length - 1 && hold++ < 3) return;      // pause on the last frame, then loop
+      hold = 0; frame = (frame + 1) % frames.length; showFrame();
+    }, step);
+  }
   showFrame();
 }
 document.querySelectorAll('[data-pf]').forEach((b) => b.onclick = () => {
@@ -457,13 +466,13 @@ async function prepareWeek() {
 function showBuilt() {
   // current frame + the next two, each as a sharp map over the lower 48 and a wider North America map underneath
   const cur = frames === MODEL ? frames[frame] : null, imgs = [];
-  if (frames === MODEL) [0, 1, 2].forEach((k) => { const f = frames[frame + k]; if (!f || !f.built) return;
+  if (frames === MODEL) [-1, 0, 1, 2].forEach((k) => { const f = frames[(frame + k + frames.length) % frames.length]; if (!f || !f.built) return;
     imgs.push({ url: f.url, bounds: f.bounds, on: f === cur, z: 2, attr: f.src === 'hrrr' ? 'Forecast radar: NOAA HRRR' : 'Forecast precipitation: ECMWF (CC BY 4.0)' });
     if (f.wide) imgs.push({ url: f.wide.url, bounds: f.wide.bounds, on: f === cur, z: 1, attr: 'Forecast precipitation: ECMWF (CC BY 4.0)' }); });
   fLayers.forEach((l, url) => { if (!imgs.some((i) => i.url === url)) { map.removeLayer(l); fLayers.delete(url); } });   // keep memory small on phones
   const shown = new Set(imgs.filter((i) => i.on).map((i) => i.url));
   imgs.forEach((i) => {
-    if (!fLayers.has(i.url)) fLayers.set(i.url, L.imageOverlay(i.url, i.bounds, { pane: 'wx', opacity: 0, interactive: false, zIndex: i.z, attribution: i.attr }).addTo(map));
+    if (!fLayers.has(i.url)) fLayers.set(i.url, L.imageOverlay(i.url, i.bounds, { pane: 'wx', className: 'fade', opacity: 0, interactive: false, zIndex: i.z, attribution: i.attr }).addTo(map));
     fLayers.get(i.url).setOpacity(shown.has(i.url) ? Math.min(1, state.set.opacity + 0.25) : 0);
   });
 }
