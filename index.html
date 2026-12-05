@@ -107,8 +107,11 @@ h3{color:#8fa0b5;font-size:13px;margin:20px 16px 8px}
 #layers{position:fixed;left:0;right:0;bottom:0;max-height:86vh;overflow-y:auto;background:#10141c;border-radius:18px 18px 0 0;z-index:701;padding:16px 18px calc(var(--sb) + 22px);transform:translateY(105%);transition:transform .25s}
 #layers.open{transform:none}
 .sec{color:#8fa0b5;font-size:13px;font-weight:700;margin:14px 0 2px}
-.row{display:flex;align-items:center;gap:8px;padding:8px 0;min-height:48px;flex-wrap:wrap}
-.row .n{flex:1;min-width:140px}.row .h{display:block;color:#8a94a3;font-size:13px}
+.row{display:flex;align-items:center;gap:12px;padding:10px 8px;min-height:52px;flex-wrap:wrap;border-bottom:1px solid #1f2633;border-radius:8px}
+label.row{cursor:pointer}label.row:hover{background:#161c27}
+.row .n{flex:1;min-width:120px}
+/* options that belong to the toggle above: indented and joined to it with a line */
+.chips.sub{margin:-6px 0 4px 8px;padding:8px 0 10px 14px;border-left:2px solid #2f6fed;border-bottom:1px solid #1f2633}.row .h{display:block;color:#8a94a3;font-size:13px}
 .sw{appearance:none;-webkit-appearance:none;width:50px;height:30px;border-radius:15px;background:#39404d;position:relative;flex:none;transition:background .2s;margin:0}
 .sw:checked{background:#34c759}.sw::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:12px;background:#fff;transition:left .2s}.sw:checked::after{left:23px}
 .chip{padding:8px 12px;border-radius:15px;background:#1f2633;font-size:14px}.chip.on{background:var(--blue)}
@@ -116,6 +119,7 @@ h3{color:#8fa0b5;font-size:13px;margin:20px 16px 8px}
 input[type=range]{width:140px;accent-color:var(--blue)}
 .foot{color:#8a94a3;font-size:13px;margin:10px 0 0}
 #toast{position:fixed;left:50%;top:calc(var(--st) + 150px);transform:translateX(-50%);background:rgba(16,20,28,.92);padding:8px 14px;border-radius:16px;font-size:14px;z-index:800;display:none;max-width:90vw}
+@media (min-width:601px){#layers{left:auto;right:66px;width:420px;bottom:12px;border-radius:18px;max-height:calc(100vh - 24px - var(--st));box-shadow:0 10px 40px rgba(0,0,0,.5)}}
 @media (max-width:600px){.pill{padding:0 12px;font-size:15px;gap:6px}#pf button{padding:0 8px;font-size:13px}#top{gap:6px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -829,9 +833,9 @@ const OVS = [['tracks', 'Storm tracks', 'Cell paths, threat analysis, arrival ti
 function renderPanel() {
   $('#lyr').innerHTML = LYRS.map(([k, n]) => `<button class="chip${state.layer === k ? ' on' : ''}" data-l="${k}">${n}</button>`).join('');
   $('#ovl').innerHTML = OVS.map(([k, n, h]) => `<label class="row"><span class="n">${n}<span class="h">${h}</span></span><input type="checkbox" class="sw" data-k="${k}"${state.ov[k] ? ' checked' : ''}></label>` +
-    (k === 'temps' && state.ov.temps ? `<div class="chips" style="padding-left:2px">${[['numbers', 'Numbers'], ['shaded', 'Shaded map'], ['both', 'Both']].map(([v, n]) => `<button class="chip${state.tempStyle === v ? ' on' : ''}" data-ts="${v}">${n}</button>`).join('')}</div>` : '') +
-    (k === 'qpf' && state.ov.qpf ? `<div class="chips" style="padding-left:2px">${QPF_DAYS.map(([d, n]) => `<button class="chip${state.qpfDay === d ? ' on' : ''}" data-qd="${d}">${n}</button>`).join('')}</div>` : '') +
-    (k === 'streams' && state.ov.streams ? `<div class="chips" style="padding-left:2px">${['surface', 'jet'].map((l) => `<button class="chip${state.streamLevel === l ? ' on' : ''}" data-sl="${l}">${l === 'jet' ? 'Jet stream' : 'Surface'}</button>`).join('')}</div>` : '')).join('');
+    (k === 'temps' && state.ov.temps ? `<div class="chips sub">${[['numbers', 'Numbers'], ['shaded', 'Shaded map'], ['both', 'Both']].map(([v, n]) => `<button class="chip${state.tempStyle === v ? ' on' : ''}" data-ts="${v}">${n}</button>`).join('')}</div>` : '') +
+    (k === 'qpf' && state.ov.qpf ? `<div class="chips sub">${QPF_DAYS.map(([d, n]) => `<button class="chip${state.qpfDay === d ? ' on' : ''}" data-qd="${d}">${n}</button>`).join('')}</div>` : '') +
+    (k === 'streams' && state.ov.streams ? `<div class="chips sub">${['surface', 'jet'].map((l) => `<button class="chip${state.streamLevel === l ? ' on' : ''}" data-sl="${l}">${l === 'jet' ? 'Jet stream' : 'Surface'}</button>`).join('')}</div>` : '')).join('');
   $('#wcat').innerHTML = WCATS.map(([k, n]) => `<button class="chip${state.wcat.includes(k) ? ' on' : ''}" data-w="${k}">${n}</button>`).join('');
   document.querySelectorAll('[data-u]').forEach((b) => b.classList.toggle('on', b.dataset.u === state.set.units));
   document.querySelectorAll('[data-b]').forEach((b) => b.classList.toggle('on', b.dataset.b === state.set.base));
