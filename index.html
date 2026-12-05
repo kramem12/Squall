@@ -861,14 +861,18 @@ legend.userMin = store.get('legendMin', innerWidth < 600);
 document.querySelectorAll('[data-pf]').forEach((x) => x.classList.toggle('on', x.dataset.pf === state.mode));
 if (state.mode === 'week') frame = 0;
 function legendFold() {
-  const el = $('#legend'), keyOpen = state.ov.temps || state.ov.qpf;
+  const el = $('#legend'), keyOpen = (state.ov.temps || state.ov.qpf) && !legend.keyHidden;
   el.classList.toggle('min', keyOpen || legend.userMin);
   const head = el.firstElementChild; if (head) head.textContent = `Legend ${el.classList.contains('min') ? '▸' : '▾'}`;
 }
+// Opening the legend while a temperature/rain key is showing folds that key away (the layer stays on);
+// folding the legend again brings the key back. Only one of the two is ever open.
 $('#legend').onclick = () => {
   const el = $('#legend');
   legend.userMin = !el.classList.contains('min'); store.set('legendMin', legend.userMin);
-  el.classList.toggle('min', legend.userMin);           // a tap always does what you'd expect, even while a key is open
+  legend.keyHidden = !legend.userMin && (state.ov.temps || state.ov.qpf);
+  quickState();
+  el.classList.toggle('min', legend.userMin);
   el.firstElementChild.textContent = `Legend ${legend.userMin ? '▸' : '▾'}`;
 };
 legendFold();
@@ -916,8 +920,9 @@ function rainKey() {
 }
 function quickState() {
   legendFold();
-  $('#qLegT').classList.toggle('open', !!state.ov.temps); if (state.ov.temps) $('#qLegT').innerHTML = tempKey();
-  $('#qLegR').classList.toggle('open', !!state.ov.qpf); if (state.ov.qpf) $('#qLegR').innerHTML = rainKey();
+  const showKeys = !legend.keyHidden;
+  $('#qLegT').classList.toggle('open', !!state.ov.temps && showKeys); if (state.ov.temps) $('#qLegT').innerHTML = tempKey();
+  $('#qLegR').classList.toggle('open', !!state.ov.qpf && showKeys); if (state.ov.qpf) $('#qLegR').innerHTML = rainKey();
   $('#qWind').classList.toggle('on', state.ov.streams || state.ov.arrows);
   $('#qTemp').classList.toggle('on', state.ov.temps);
   $('#qRain').classList.toggle('on', state.ov.qpf);
@@ -930,8 +935,8 @@ $('#qWind').onclick = () => {
 // temperatures and rain totals are one-at-a-time: turning one on turns the other off
 const OTHER = { temps: 'qpf', qpf: 'temps' };
 function exclusive(k) { const o = OTHER[k]; if (o && state.ov[k] && state.ov[o]) { state.ov[o] = false; applyOverlay(o); } }
-$('#qTemp').onclick = () => { state.ov.temps = !state.ov.temps; exclusive('temps'); save(); renderPanel(); applyOverlay('temps'); toast(state.ov.temps ? 'Temperatures on' : 'Temperatures off'); };
-$('#qRain').onclick = () => { state.ov.qpf = !state.ov.qpf; exclusive('qpf'); save(); renderPanel(); applyOverlay('qpf');
+$('#qTemp').onclick = () => { legend.keyHidden = false; state.ov.temps = !state.ov.temps; exclusive('temps'); save(); renderPanel(); applyOverlay('temps'); toast(state.ov.temps ? 'Temperatures on' : 'Temperatures off'); };
+$('#qRain').onclick = () => { legend.keyHidden = false; state.ov.qpf = !state.ov.qpf; exclusive('qpf'); save(); renderPanel(); applyOverlay('qpf');
   toast(!state.ov.qpf ? 'Rain totals off' : weekBuilt() ? 'Rain totals: running total to the slider time' : `Rain totals: ${QPF_DAYS.find(([k]) => k === state.qpfDay)?.[1]} (change in ☰)`); };
 function applyOverlay(k) {
   if (k === 'tracks') loadTracks();
