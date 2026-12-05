@@ -32,7 +32,7 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
 #pf{display:flex;background:rgba(16,20,28,.9);border-radius:22px;height:44px;padding:4px}
 #pf button{padding:0 11px;border-radius:18px;font-size:14px;font-weight:600;color:var(--mute)}
 #pf button.on{background:var(--blue);color:#fff}
-#ticks{position:fixed;top:calc(var(--st) + 58px);left:12px;right:12px;max-width:520px;display:flex;align-items:center;gap:8px;z-index:500;background:rgba(16,20,28,.85);border-radius:22px;padding:0 14px;height:44px;backdrop-filter:blur(8px)}
+#ticks{position:fixed;top:calc(var(--st) + 58px);left:12px;right:66px;max-width:520px;display:flex;align-items:center;gap:8px;z-index:500;background:rgba(16,20,28,.85);border-radius:22px;padding:0 14px;height:44px;backdrop-filter:blur(8px)}
 #ticks span{font-size:11px;color:var(--mute);white-space:nowrap;font-variant-numeric:tabular-nums}
 #scrub{flex:1;width:auto;height:44px;margin:0;background:transparent;-webkit-appearance:none;appearance:none;touch-action:none}
 #scrub::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:var(--trk)}
@@ -40,12 +40,19 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
 #scrub::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;border-radius:12px;background:#fff;margin-top:-9px;box-shadow:0 1px 4px rgba(0,0,0,.6)}
 #scrub::-moz-range-thumb{width:24px;height:24px;border:0;border-radius:12px;background:#fff}
 #model{position:fixed;top:calc(var(--st) + 106px);left:14px;right:14px;max-width:520px;z-index:500;font-size:11px;color:#ffd23f;display:none;text-shadow:0 0 3px #000,0 0 3px #000}
-#legend{position:fixed;right:12px;top:calc(var(--st) + 110px);z-index:500;background:rgba(16,20,28,.85);border-radius:10px;padding:6px 8px;font-size:11px;color:#c9d1dc;display:none;max-width:190px;cursor:pointer}
+#legend{position:fixed;right:66px;top:calc(var(--st) + 110px);z-index:500;background:rgba(16,20,28,.85);border-radius:10px;padding:6px 8px;font-size:11px;color:#c9d1dc;display:none;max-width:190px;cursor:pointer}
 #legend b{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
 #legend.min div:not(:first-child){display:none}
 .wind{display:flex;flex-direction:column;align-items:center;text-shadow:0 0 3px #000,0 0 3px #000;pointer-events:none}
 .wind span{font-size:20px;font-weight:900;line-height:1}
 .wind em{font-style:normal;font-size:10px;font-weight:700}
+#quick{position:fixed;right:12px;top:calc(var(--st) + 58px);z-index:500;display:flex;flex-direction:column;gap:8px}
+#quick button{width:44px;height:44px;border-radius:22px;background:rgba(16,20,28,.9);color:#9aa6b5;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(8px)}
+#quick button.on{background:var(--blue);color:#fff}
+#quick svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#quick .rt{font-size:12px;font-weight:800;letter-spacing:-.5px}
+.tmp{font-weight:800;font-size:13px;text-shadow:0 0 3px #000,0 0 3px #000,0 0 2px #000;white-space:nowrap;pointer-events:none}
+#qpfp{display:none}
 .cell{width:14px;height:14px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px #000}
 .trk table{border-collapse:collapse;margin-top:6px;width:100%}
 .trk td{padding:2px 0;font-size:13px}.trk td:last-child{text-align:right;font-weight:600;padding-left:12px;white-space:nowrap}
@@ -113,6 +120,11 @@ input[type=range]{width:140px;accent-color:var(--blue)}
   <button class="btn" id="lay" aria-label="Layers and overlays">☰</button>
 </div>
 <div id="ticks"></div>
+<div id="quick">
+  <button id="qWind" aria-label="Wind on or off" title="Wind"><svg viewBox="0 0 24 24"><path d="M3 8h11a3 3 0 1 0-3-3"/><path d="M3 12h16a3 3 0 1 1-3 3"/><path d="M3 16h7"/></svg></button>
+  <button id="qTemp" aria-label="Temperatures on or off" title="Temperatures"><svg viewBox="0 0 24 24"><path d="M14 14.8V4a2 2 0 0 0-4 0v10.8a4 4 0 1 0 4 0z"/><path d="M12 11v6"/></svg></button>
+  <button id="qRain" aria-label="Rain totals on or off" title="Rain totals"><span class="rt">in</span></button>
+</div>
 <div id="model"></div>
 <div id="legend" title="Tap to collapse"></div>
 <div id="toast"></div>
@@ -163,7 +175,9 @@ const IEM = 'https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/';
 
 const state = {
   layer: store.get('layer', 'radar'),
-  ov: Object.assign({ tracks: true, streams: true, arrows: false, fronts: true, alerts: true, quakes: false }, store.get('ov', {})),
+  ov: Object.assign({ tracks: true, streams: true, arrows: false, temps: false, qpf: false, fronts: true, alerts: true, quakes: false }, store.get('ov', {})),
+  windPrev: store.get('windPrev', { streams: true, arrows: false }),
+  qpfDay: store.get('qpfDay', 11),
   wcat: store.get('wcat', ['severe', 'flood', 'tropical', 'winter', 'marine', 'other']),
   streamLevel: store.get('streamLevel', 'surface'),
   set: Object.assign({ opacity: 0.7, units: 'imperial', base: 'dark' }, store.get('settings', {})),
@@ -171,7 +185,7 @@ const state = {
   favs: store.get('favs', []),
   me: null, mode: 'past',
 };
-const save = () => { store.set('layer', state.layer); store.set('ov', state.ov); store.set('wcat', state.wcat); store.set('streamLevel', state.streamLevel); store.set('settings', state.set); };
+const save = () => { store.set('windPrev', state.windPrev); store.set('qpfDay', state.qpfDay); store.set('layer', state.layer); store.set('ov', state.ov); store.set('wcat', state.wcat); store.set('streamLevel', state.streamLevel); store.set('settings', state.set); };
 const metric = () => state.set.units === 'metric';
 
 // ---------- map + base maps (Esri, no key) ----------
@@ -397,7 +411,7 @@ function builtNote(f) {
 // ---------- wind grid (shared by windstreams and arrows) ----------
 let windGrid = null, windReq = 0;
 async function loadWindGrid() {
-  if (!state.ov.streams && !state.ov.arrows) { windGrid = null; drawArrows(); return; }
+  if (!state.ov.streams && !state.ov.arrows && !state.ov.temps) { windGrid = null; drawArrows(); drawTemps(); return; }
   const id = ++windReq, b = map.getBounds().pad(0.1), size = map.getSize();
   const cols = Math.min(12, Math.max(4, Math.round(size.x / 90))), rows = Math.min(12, Math.max(5, Math.round(size.y / 90)));
   const lats = [], lons = [];
@@ -407,14 +421,15 @@ async function loadWindGrid() {
   const jet = state.streamLevel === 'jet';
   const v = jet ? 'wind_speed_250hPa,wind_direction_250hPa' : 'wind_speed_10m,wind_direction_10m';
   try {
-    const d = await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${pts.map((p) => p[0].toFixed(2))}&longitude=${pts.map((p) => (((p[1] + 540) % 360) - 180).toFixed(2))}&hourly=${v}&forecast_hours=1&wind_speed_unit=mph`);
+    const d = await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${pts.map((p) => p[0].toFixed(2))}&longitude=${pts.map((p) => (((p[1] + 540) % 360) - 180).toFixed(2))}&hourly=${v},temperature_2m&forecast_hours=1&wind_speed_unit=mph&temperature_unit=fahrenheit`);
     if (id !== windReq) return;
     const list = Array.isArray(d) ? d : [d];
     const spd = list.map((x) => x.hourly[v.split(',')[0]][0] ?? 0), dir = list.map((x) => x.hourly[v.split(',')[1]][0] ?? 0);
-    windGrid = { lats, lons, rows, cols, pts, spd, dir, jet,
+    const tF = list.map((x) => x.hourly.temperature_2m?.[0]);
+    windGrid = { lats, lons, rows, cols, pts, spd, dir, jet, tF,
       u: spd.map((s, i) => -s * Math.sin(dir[i] * Math.PI / 180)), v: spd.map((s, i) => -s * Math.cos(dir[i] * Math.PI / 180)) };
-    drawArrows(); startStreams();
-  } catch { toast('Wind data unavailable right now'); }
+    drawArrows(); drawTemps(); startStreams();
+  } catch { toast('Wind and temperature data unavailable right now'); }
 }
 function windAt(lat, lon) {
   const g = windGrid; if (!g) return null;
@@ -439,6 +454,19 @@ function drawArrows() {
     L.marker(p, { interactive: false, icon: L.divIcon({ className: '', iconSize: [30, 34], iconAnchor: [15, 17],
       html: `<div class="wind" style="color:${speedColor(s, g.jet)}"><span style="transform:rotate(${(g.dir[i] + 180) % 360}deg)">↑</span><em>${Math.round(shown)}</em></div>` }) }).addTo(arrowLayer);
   });
+}
+
+// temperature labels, drawn beside the wind arrows when both are on
+const tempLayer = L.layerGroup().addTo(map);
+const tempColor = (f) => f < 0 ? '#e6c6ff' : f < 15 ? '#b3a6ff' : f < 32 ? '#8cc8ff' : f < 45 ? '#7fe0e0' : f < 60 ? '#8fe38a'
+  : f < 70 ? '#d8f05a' : f < 80 ? '#ffd23f' : f < 90 ? '#ff9a2e' : f < 100 ? '#ff5a3a' : '#ff3ad8';
+function drawTemps() {
+  tempLayer.clearLayers();
+  if (!state.ov.temps || !windGrid || !windGrid.tF) return;
+  const m = metric(), side = state.ov.arrows;
+  windGrid.pts.forEach((p, i) => { const f = windGrid.tF[i]; if (f == null) return;
+    L.marker(p, { interactive: false, keyboard: false, icon: L.divIcon({ className: '', iconSize: [40, 18], iconAnchor: side ? [-12, 10] : [20, 9],
+      html: `<div class="tmp" style="color:${tempColor(f)}">${Math.round(m ? (f - 32) / 1.8 : f)}°</div>` }) }).addTo(tempLayer); });
 }
 
 // animated windstreams (particles on a canvas)
@@ -609,9 +637,40 @@ async function loadQuakes() {
   } catch { toast('Earthquake data unavailable'); }
 }
 
+// ---------- rain totals: NWS Weather Prediction Center precipitation forecast ----------
+const QPF_DAYS = [[1, 'Day 1'], [2, 'Day 2'], [3, 'Day 3'], [4, 'Days 4–5'], [5, 'Days 6–7'], [9, '3-day total'], [11, '7-day total']];
+const QPF_COL = [[0.01, '#c8f0b8'], [0.1, '#8fdc7c'], [0.25, '#4cbf4a'], [0.5, '#1f9a2e'], [0.75, '#f2e41d'], [1, '#f5bd12'], [1.25, '#f58c0f'],
+  [1.5, '#ee4b10'], [1.75, '#d3141c'], [2, '#a10a18'], [2.5, '#ff3ad8'], [3, '#b52ad6'], [4, '#7a1fa8'], [5, '#4b1380'], [7, '#ffffff']];
+const qpfColor = (v) => { let c = QPF_COL[0][1]; QPF_COL.forEach(([t, col]) => { if (v >= t) c = col; }); return c; };
+const qpfAmt = (v) => metric() ? `${Math.round(v * 25.4)} mm` : `${v} in`;
+const qpfLayer = L.geoJSON(null, {
+  style: (f) => ({ color: qpfColor(f.properties.qpf), weight: 0.6, opacity: .7, fillColor: qpfColor(f.properties.qpf), fillOpacity: .42 }),
+  onEachFeature: (f, l) => l.bindPopup(() => { const p = f.properties, d = QPF_DAYS.find(([k]) => k === state.qpfDay)?.[1] || '';
+    return `<b>${d}: ${qpfAmt(p.qpf)} or more</b><div class="sm">NWS Weather Prediction Center forecast of rain plus melted snow${p.start_time ? `<br>${esc(p.start_time)} to ${esc(p.end_time)}` : ''}</div>`; }),
+});
+let qpfT, qpfMeta = null;
+async function loadQpf() {
+  clearInterval(qpfT); qpfLayer.clearLayers(); qpfMeta = null; legend();
+  if (!state.ov.qpf) { map.removeLayer(qpfLayer); return; }
+  qpfLayer.addTo(map);
+  const go = async () => {
+    try {
+      const d = await getJSON(`https://mapservices.weather.noaa.gov/vector/rest/services/precip/wpc_qpf/MapServer/${state.qpfDay}/query?where=1%3D1&outFields=qpf,start_time,end_time,issue_time&maxAllowableOffset=0.02&geometryPrecision=3&f=geojson`);
+      const feats = d.features.filter((f) => f.geometry && f.properties.qpf > 0).sort((a, b) => a.properties.qpf - b.properties.qpf);
+      qpfLayer.clearLayers(); qpfLayer.addData(feats);
+      qpfMeta = feats.length ? feats[0].properties : {};
+      qpfLayer.bringToBack(); legend();
+    } catch { toast('Rain totals unavailable right now'); }
+  };
+  go(); qpfT = setInterval(go, 30 * 60000);
+}
+
 // ---------- legend ----------
 function legend() {
   const el = $('#legend'), rows = [];
+  if (state.ov.qpf) { const d = QPF_DAYS.find(([k]) => k === state.qpfDay)?.[1];
+    rows.push(['transparent', `Rain totals, ${d}`]);
+    [0.1, 0.5, 1, 1.5, 2, 3, 5].forEach((v) => rows.push([qpfColor(v), `${qpfAmt(v)}+`])); }
   if (state.ov.tracks) Object.values(TRK).forEach(([n, c]) => rows.push([c, n]));
   if (state.ov.fronts) [['#2f7bff', 'Cold front'], ['#ff3b3b', 'Warm front'], ['#b05cff', 'Occluded front']].forEach((r) => rows.push(r));
   if (state.ov.alerts) [...new Set(alertFeats.filter((f) => state.wcat.includes(wcat(f.properties.event))).map((f) => f.properties.event))].slice(0, 5).forEach((e) => rows.push([acol(e), e]));
@@ -624,31 +683,51 @@ if (innerWidth < 600) $('#legend').classList.add('min');
 // ---------- layers panel ----------
 const LYRS = [['radar', 'Radar'], ['sat', 'Satellite (clouds)'], ['none', 'None']];
 const OVS = [['tracks', 'Storm tracks', 'Cell paths, threat analysis, arrival times'], ['streams', 'Windstreams', 'Animated wind flow'],
-  ['arrows', 'Wind speed arrows', 'Speed and direction across the map'], ['fronts', 'Fronts', 'WPC forecast chart, today'],
+  ['arrows', 'Wind speed arrows', 'Speed and direction across the map'], ['temps', 'Temperatures', 'Current temperature across the map'],
+  ['qpf', 'Rain totals', 'NWS forecast of rain + melted snow, up to 7 days'], ['fronts', 'Fronts', 'WPC forecast chart, today'],
   ['alerts', 'Watches & warnings', 'NWS, refreshed every 2 min'], ['quakes', 'Earthquakes', 'Magnitude 2.5+, past day']];
 function renderPanel() {
   $('#lyr').innerHTML = LYRS.map(([k, n]) => `<button class="chip${state.layer === k ? ' on' : ''}" data-l="${k}">${n}</button>`).join('');
   $('#ovl').innerHTML = OVS.map(([k, n, h]) => `<label class="row"><span class="n">${n}<span class="h">${h}</span></span><input type="checkbox" class="sw" data-k="${k}"${state.ov[k] ? ' checked' : ''}></label>` +
+    (k === 'qpf' && state.ov.qpf ? `<div class="chips" style="padding-left:2px">${QPF_DAYS.map(([d, n]) => `<button class="chip${state.qpfDay === d ? ' on' : ''}" data-qd="${d}">${n}</button>`).join('')}</div>` : '') +
     (k === 'streams' && state.ov.streams ? `<div class="chips" style="padding-left:2px">${['surface', 'jet'].map((l) => `<button class="chip${state.streamLevel === l ? ' on' : ''}" data-sl="${l}">${l === 'jet' ? 'Jet stream' : 'Surface'}</button>`).join('')}</div>` : '')).join('');
   $('#wcat').innerHTML = WCATS.map(([k, n]) => `<button class="chip${state.wcat.includes(k) ? ' on' : ''}" data-w="${k}">${n}</button>`).join('');
   document.querySelectorAll('[data-u]').forEach((b) => b.classList.toggle('on', b.dataset.u === state.set.units));
   document.querySelectorAll('[data-b]').forEach((b) => b.classList.toggle('on', b.dataset.b === state.set.base));
   document.querySelectorAll('[data-l]').forEach((b) => b.onclick = () => { state.layer = b.dataset.l; save(); renderPanel(); setLayer(); });
+  document.querySelectorAll('[data-qd]').forEach((b) => b.onclick = () => { state.qpfDay = +b.dataset.qd; save(); renderPanel(); loadQpf(); });
   document.querySelectorAll('[data-sl]').forEach((b) => b.onclick = () => { state.streamLevel = b.dataset.sl; save(); renderPanel(); loadWindGrid(); });
   document.querySelectorAll('[data-w]').forEach((b) => b.onclick = () => { const k = b.dataset.w;
     state.wcat = state.wcat.includes(k) ? state.wcat.filter((x) => x !== k) : [...state.wcat, k]; save(); renderPanel(); redrawAlerts(); });
   document.querySelectorAll('.sw').forEach((c) => c.onchange = () => { state.ov[c.dataset.k] = c.checked; save(); renderPanel(); applyOverlay(c.dataset.k); });
+  quickState();
 }
+// quick toggles on the map
+function quickState() {
+  $('#qWind').classList.toggle('on', state.ov.streams || state.ov.arrows);
+  $('#qTemp').classList.toggle('on', state.ov.temps);
+  $('#qRain').classList.toggle('on', state.ov.qpf);
+  $('#qRain .rt').textContent = metric() ? 'mm' : 'in';
+}
+$('#qWind').onclick = () => {
+  if (state.ov.streams || state.ov.arrows) { state.windPrev = { streams: state.ov.streams, arrows: state.ov.arrows }; state.ov.streams = state.ov.arrows = false; toast('Wind off'); }
+  else { state.ov.streams = state.windPrev.streams; state.ov.arrows = state.windPrev.arrows; if (!state.ov.streams && !state.ov.arrows) state.ov.streams = true; toast('Wind on'); }
+  save(); renderPanel(); applyOverlay('streams');
+};
+$('#qTemp').onclick = () => { state.ov.temps = !state.ov.temps; save(); renderPanel(); applyOverlay('temps'); toast(state.ov.temps ? 'Temperatures on' : 'Temperatures off'); };
+$('#qRain').onclick = () => { state.ov.qpf = !state.ov.qpf; save(); renderPanel(); applyOverlay('qpf');
+  toast(state.ov.qpf ? `Rain totals: ${QPF_DAYS.find(([k]) => k === state.qpfDay)?.[1]} (change in ☰)` : 'Rain totals off'); };
 function applyOverlay(k) {
   if (k === 'tracks') loadTracks();
-  if (k === 'streams' || k === 'arrows') { if (!state.ov.streams) { cancelAnimationFrame(raf); ctx.clearRect(0, 0, cvs.width, cvs.height); } loadWindGrid(); }
+  if (k === 'streams' || k === 'arrows' || k === 'temps') { if (!state.ov.streams) { cancelAnimationFrame(raf); ctx.clearRect(0, 0, cvs.width, cvs.height); } if (!state.ov.arrows) arrowLayer.clearLayers(); if (!state.ov.temps) tempLayer.clearLayers(); loadWindGrid(); }
+  if (k === 'qpf') loadQpf();
   if (k === 'fronts') loadFronts();
   if (k === 'alerts') loadAlerts();
   if (k === 'quakes') loadQuakes();
 }
 const op = $('#op'); op.value = state.set.opacity;
 op.oninput = () => { state.set.opacity = +op.value; save(); showFrame(); };
-document.querySelectorAll('[data-u]').forEach((b) => b.onclick = () => { state.set.units = b.dataset.u; save(); renderPanel(); loadForecast(); drawArrows(); });
+document.querySelectorAll('[data-u]').forEach((b) => b.onclick = () => { state.set.units = b.dataset.u; save(); renderPanel(); loadForecast(); drawArrows(); drawTemps(); legend(); });
 document.querySelectorAll('[data-b]').forEach((b) => b.onclick = () => { state.set.base = b.dataset.b; save(); renderPanel(); setBase(); });
 const openLayers = (o) => { $('#layers').classList.toggle('open', o); $('#scrim').classList.toggle('open', o); };
 $('#lay').onclick = () => { renderPanel(); openLayers(true); };
@@ -783,7 +862,7 @@ function toast(t) { const el = $('#toast'); el.textContent = t; el.style.display
 
 // ---------- start ----------
 setBase(); setLayer(); renderPanel(); snap(false);
-loadTracks(); loadFronts(); loadAlerts(); loadQuakes();
+loadTracks(); loadFronts(); loadAlerts(); loadQuakes(); loadQpf();
 choose(state.spot.lat, state.spot.lon, state.spot.name);
 locate(true);
 setTimeout(loadWindGrid, 400);
