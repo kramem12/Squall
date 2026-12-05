@@ -360,9 +360,11 @@ async function loadBuilt() {
 async function prepareWeek() {
   const m = await loadBuilt();
   if (m) {
-    const bounds = L.latLngBounds(m.bounds);
+    const bounds = L.latLngBounds(m.bounds), wb = m.wideBounds ? L.latLngBounds(m.wideBounds) : null, wide = m.wide || [];
+    const wideFor = (t) => { let best = null; wide.forEach((w) => { if (Math.abs(w.t - t) <= 5400 && (!best || Math.abs(w.t - t) < Math.abs(best.t - t))) best = w; });
+      return best && wb ? { url: `data/${best.file}`, bounds: wb } : null; };
     const list = m.frames.map((f) => { const h = Math.round((f.t * 1000 - Date.now()) / 3600000);
-      return { built: true, time: f.t, src: f.src, span: f.span || 1, url: `data/${f.file}`, bounds,
+      return { built: true, time: f.t, src: f.src, span: f.span || 1, url: `data/${f.file}`, bounds, wide: wideFor(f.t),
         label: h <= 0 ? 'Now' : h < 48 ? `+${h} h` : `+${(h / 24).toFixed(1)} d` }; });
     list[list.length - 1].label = `+${Math.round((list[list.length - 1].time * 1000 - Date.now()) / 86400000)} days`;
     MODEL.splice(0, MODEL.length, ...list);
@@ -372,12 +374,16 @@ async function prepareWeek() {
   frame = 0;
 }
 function showBuilt() {
-  const want = frames === MODEL ? [-1, 0, 1, 2, 3].map((k) => frames[frame + k]).filter((f) => f && f.built) : [];
-  fLayers.forEach((l, url) => { if (!want.some((f) => f.url === url)) { map.removeLayer(l); fLayers.delete(url); } });   // keep memory small on phones
-  want.forEach((f) => {
-    if (!fLayers.has(f.url)) fLayers.set(f.url, L.imageOverlay(f.url, f.bounds, { pane: 'wx', opacity: 0, interactive: false,
-      attribution: f.src === 'hrrr' ? 'Forecast radar: NOAA HRRR' : 'Forecast precipitation: ECMWF (CC BY 4.0)' }).addTo(map));
-    fLayers.get(f.url).setOpacity(f === frames[frame] ? Math.min(1, state.set.opacity + 0.25) : 0);
+  // current frame + the next two, each as a sharp map over the lower 48 and a wider North America map underneath
+  const cur = frames === MODEL ? frames[frame] : null, imgs = [];
+  if (frames === MODEL) [0, 1, 2].forEach((k) => { const f = frames[frame + k]; if (!f || !f.built) return;
+    imgs.push({ url: f.url, bounds: f.bounds, on: f === cur, z: 2, attr: f.src === 'hrrr' ? 'Forecast radar: NOAA HRRR' : 'Forecast precipitation: ECMWF (CC BY 4.0)' });
+    if (f.wide) imgs.push({ url: f.wide.url, bounds: f.wide.bounds, on: f === cur, z: 1, attr: 'Forecast precipitation: ECMWF (CC BY 4.0)' }); });
+  fLayers.forEach((l, url) => { if (!imgs.some((i) => i.url === url)) { map.removeLayer(l); fLayers.delete(url); } });   // keep memory small on phones
+  const shown = new Set(imgs.filter((i) => i.on).map((i) => i.url));
+  imgs.forEach((i) => {
+    if (!fLayers.has(i.url)) fLayers.set(i.url, L.imageOverlay(i.url, i.bounds, { pane: 'wx', opacity: 0, interactive: false, zIndex: i.z, attribution: i.attr }).addTo(map));
+    fLayers.get(i.url).setOpacity(shown.has(i.url) ? Math.min(1, state.set.opacity + 0.25) : 0);
   });
 }
 function builtNote(f) {

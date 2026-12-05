@@ -28,8 +28,6 @@ from PIL import Image
 UTC = dt.timezone.utc
 NOW = dt.datetime.now(UTC)
 HORIZON_H = 168                      # 7 days
-WEST, EAST, SOUTH, NORTH = -127.0, -65.0, 21.0, 52.5
-WIDTH = 2200                         # px; about 2.6 km per pixel at 40 N
 HRRR_BASE = "https://noaa-hrrr-bdp-pds.s3.amazonaws.com"
 SESSION = requests.Session()
 SESSION.headers["User-Agent"] = "Squall weather app forecast builder (GitHub Actions)"
@@ -39,18 +37,26 @@ def log(*a):
     print(time.strftime("%H:%M:%S"), *a, flush=True)
 
 
-# ---------------------------------------------------------------- target grid
+# ---------------------------------------------------------------- target grids
 def merc_y(lat):
     return math.log(math.tan(math.pi / 4 + math.radians(lat) / 2))
 
 
-Y_N, Y_S = merc_y(NORTH), merc_y(SOUTH)
-X_W, X_E = math.radians(WEST), math.radians(EAST)
-HEIGHT = int(round(WIDTH * (Y_N - Y_S) / (X_E - X_W)))
-_x = X_W + (np.arange(WIDTH) + 0.5) * (X_E - X_W) / WIDTH
-_y = Y_N - (np.arange(HEIGHT) + 0.5) * (Y_N - Y_S) / HEIGHT
-T_LON = np.degrees(_x)[None, :].repeat(HEIGHT, 0)
-T_LAT = np.degrees(np.arctan(np.sinh(_y)))[:, None].repeat(WIDTH, 1)
+def make_grid(west, east, south, north, width):
+    """Pixel-centre lat/lon of a Web Mercator image, so Leaflet can lay it on the map as-is."""
+    yn, ys, xw, xe = merc_y(north), merc_y(south), math.radians(west), math.radians(east)
+    height = int(round(width * (yn - ys) / (xe - xw)))
+    x = xw + (np.arange(width) + 0.5) * (xe - xw) / width
+    y = yn - (np.arange(height) + 0.5) * (yn - ys) / height
+    return {"W": width, "H": height, "bounds": [[south, west], [north, east]],
+            "lon": np.degrees(x)[None, :].repeat(height, 0), "lat": np.degrees(np.arctan(np.sinh(y)))[:, None].repeat(width, 1)}
+
+
+# Sharp map: the whole HRRR domain at ~2.6 km a pixel (HRRR is 3 km).
+DETAIL = make_grid(-131.0, -60.0, 20.0, 55.5, 2520)
+# Wide map: North America at ~6-8 km a pixel, finer than ECMWF's own 0.1 degree grid, so nothing is lost.
+WIDE = make_grid(-170.0, -50.0, 7.0, 72.0, 1600)
+HRRR_WIDE_MASK = None          # wide-map pixels that HRRR covers, filled in by build_hrrr
 
 
 def unit_xyz(lat, lon):
@@ -158,16 +164,19 @@ def build_hrrr(outdir, frames):
         if lookup is None:     # nearest HRRR grid cell for each pixel, built once
             lat, lon = refc.latlons()
             tree = cKDTree(unit_xyz(lat.ravel(), lon.ravel()))
-            dist, nn = tree.query(unit_xyz(T_LAT.ravel(), T_LON.ravel()), k=1, workers=-1)
+            dist, nn = tree.query(unit_xyz(DETAIL["lat"].ravel(), DETAIL["lon"].ravel()), k=1, workers=-1)
             inside = dist < 4.0 / 6371.0
             lookup = (nn, inside)
+            global HRRR_WIDE_MASK
+            wd, _ = tree.query(unit_xyz(WIDE["lat"].ravel(), WIDE["lon"].ravel()), k=1, workers=-1)
+            HRRR_WIDE_MASK = (wd < 4.0 / 6371.0).reshape(WIDE["H"], WIDE["W"])
         nn, inside = lookup
         vals = np.ma.filled(refc.values, np.nan).ravel()
-        dbz = np.where(inside, vals[nn], np.nan).reshape(HEIGHT, WIDTH)
+        dbz = np.where(inside, vals[nn], np.nan).reshape(DETAIL["H"], DETAIL["W"])
         ptype = np.zeros(dbz.shape, np.uint8)
         for name, code in (("csnow", 1), ("cfrzr", 2), ("cicep", 2)):
             if name in fields:
-                v = np.ma.filled(fields[name].values, 0).ravel()[nn].reshape(HEIGHT, WIDTH)
+                v = np.ma.filled(fields[name].values, 0).ravel()[nn].reshape(DETAIL["H"], DETAIL["W"])
                 ptype[v >= 0.5] = code
         valid = run + dt.timedelta(hours=fxx)
         name = f"hrrr_{valid:%Y%m%d%H}.png"
@@ -182,7 +191,7 @@ def build_hrrr(outdir, frames):
 EC_PTYPE = {1: 0, 3: 2, 5: 1, 6: 1, 7: 2, 8: 2, 12: 2}   # code table 4.201 -> rain/snow/mix
 
 
-def bilinear(lat_axis, lon_axis, field):
+def bilinear(lat_axis, lon_axis, field, G):
     """Sample a regular lat/lon field at every target pixel."""
     from scipy.ndimage import map_coordinates
     lon_axis = ((lon_axis + 180) % 360) - 180
@@ -190,23 +199,23 @@ def bilinear(lat_axis, lon_axis, field):
     lon_axis, field = lon_axis[order], field[:, order]
     if lat_axis[0] > lat_axis[-1]:
         lat_axis, field = lat_axis[::-1], field[::-1]
-    fi = np.interp(T_LAT, lat_axis, np.arange(len(lat_axis)))
-    fj = np.interp(T_LON, lon_axis, np.arange(len(lon_axis)))
+    fi = np.interp(G["lat"], lat_axis, np.arange(len(lat_axis)))
+    fj = np.interp(G["lon"], lon_axis, np.arange(len(lon_axis)))
     return map_coordinates(field, [fi, fj], order=1, mode="nearest")
 
 
-def nearest(lat_axis, lon_axis, field):
+def nearest(lat_axis, lon_axis, field, G):
     lon_axis = ((lon_axis + 180) % 360) - 180
     order = np.argsort(lon_axis)
     lon_axis, field = lon_axis[order], field[:, order]
     if lat_axis[0] > lat_axis[-1]:
         lat_axis, field = lat_axis[::-1], field[::-1]
-    i = np.clip(np.rint(np.interp(T_LAT, lat_axis, np.arange(len(lat_axis)))).astype(int), 0, len(lat_axis) - 1)
-    j = np.clip(np.rint(np.interp(T_LON, lon_axis, np.arange(len(lon_axis)))).astype(int), 0, len(lon_axis) - 1)
+    i = np.clip(np.rint(np.interp(G["lat"], lat_axis, np.arange(len(lat_axis)))).astype(int), 0, len(lat_axis) - 1)
+    j = np.clip(np.rint(np.interp(G["lon"], lon_axis, np.arange(len(lon_axis)))).astype(int), 0, len(lon_axis) - 1)
     return field[i, j]
 
 
-def build_ecmwf(outdir, frames, after):
+def build_ecmwf(outdir, frames, wide, hrrr_end):
     import pygrib
     from ecmwf.opendata import Client
 
@@ -217,7 +226,7 @@ def build_ecmwf(outdir, frames, after):
     steps = list(range(0, 145, 3)) + list(range(150, 241, 6))
     last_err, path = None, None
     for run in runs:
-        need = [s for s in steps if after < run + dt.timedelta(hours=s) <= NOW + dt.timedelta(hours=HORIZON_H + 3)]
+        need = [s for s in steps if NOW - dt.timedelta(hours=2) < run + dt.timedelta(hours=s) <= NOW + dt.timedelta(hours=HORIZON_H + 3)]
         if not need:
             continue
         prev = steps[max(0, steps.index(need[0]) - 1)]
@@ -248,8 +257,9 @@ def build_ecmwf(outdir, frames, after):
             lat, lon = g.latlons()
             la, lo = lat[:, 0].copy(), lon[0, :].copy()
             lo180 = ((lo + 180) % 360) - 180
-            rows = np.where((la >= SOUTH - 2) & (la <= NORTH + 2))[0]
-            cols = np.where((lo180 >= WEST - 2) & (lo180 <= EAST + 2))[0]
+            (ws, ww), (wn, we) = WIDE["bounds"]
+            rows = np.where((la >= ws - 2) & (la <= wn + 2))[0]
+            cols = np.where((lo180 >= ww - 2) & (lo180 <= we + 2))[0]
             crop = lambda a, r=rows, c=cols: a[np.ix_(r, c)]
             la_c, lo_c = la[rows], lo[cols]
             del lat, lon
@@ -260,23 +270,40 @@ def build_ecmwf(outdir, frames, after):
             pt[int(g.endStep)] = v
     if crop is None:
         raise RuntimeError("ECMWF file had no fields")
+    (ds, dw), (dn, de) = DETAIL["bounds"]
+    in_detail = (WIDE["lat"] >= ds) & (WIDE["lat"] <= dn) & (WIDE["lon"] >= dw) & (WIDE["lon"] <= de)
+
+    def render(G, rate, code):
+        r = bilinear(la_c, lo_c, rate, G)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            dbz = np.where(r >= 0.05, 10 * np.log10(200.0 * np.power(r, 1.6)), np.nan)   # Marshall-Palmer Z-R
+        ptype = np.zeros(dbz.shape, np.uint8)
+        if code is not None:
+            c = nearest(la_c, lo_c, code, G).astype(int)
+            for k, p in EC_PTYPE.items():
+                ptype[c == k] = p
+        return dbz, ptype
+
     steps_sorted = sorted(tp)
     for a, b in zip(steps_sorted, steps_sorted[1:]):
         if b not in need:
             continue
-        rate = np.clip((tp[b] - tp[a]) * 1000.0 / (b - a), 0, None)   # mm per hour
-        rate_t = bilinear(la_c, lo_c, rate)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            dbz = np.where(rate_t >= 0.05, 10 * np.log10(200.0 * np.power(rate_t, 1.6)), np.nan)   # Marshall-Palmer
-        ptype = np.zeros(dbz.shape, np.uint8)
-        if b in pt:
-            code = nearest(la_c, lo_c, np.nan_to_num(pt[b], nan=0)).astype(int)
-            for c, p in EC_PTYPE.items():
-                ptype[code == c] = p
         valid = run + dt.timedelta(hours=b)
-        name = f"ecmwf_{valid:%Y%m%d%H}.png"
-        save_png(colourize(dbz, ptype), os.path.join(outdir, name))
-        frames.append({"t": int(valid.timestamp()), "src": "ecmwf", "file": name, "span": b - a})
+        rate = np.clip((tp[b] - tp[a]) * 1000.0 / (b - a), 0, None)   # mm per hour
+        code = np.nan_to_num(pt[b], nan=0) if b in pt else None
+        sharp = valid > hrrr_end
+        # Wide North America map, with a hole where a sharper map is drawn on top (HRRR area, or the sharp ECMWF box).
+        dbz, ptype = render(WIDE, rate, code)
+        hole = in_detail if sharp or HRRR_WIDE_MASK is None else HRRR_WIDE_MASK
+        dbz[hole] = np.nan
+        wname = f"ecw_{valid:%Y%m%d%H}.png"
+        save_png(colourize(dbz, ptype), os.path.join(outdir, wname))
+        wide.append({"t": int(valid.timestamp()), "file": wname})
+        if sharp:
+            dbz, ptype = render(DETAIL, rate, code)
+            name = f"ecmwf_{valid:%Y%m%d%H}.png"
+            save_png(colourize(dbz, ptype), os.path.join(outdir, name))
+            frames.append({"t": int(valid.timestamp()), "src": "ecmwf", "file": name, "span": b - a})
     log("ECMWF frames", sum(f["src"] == "ecmwf" for f in frames))
     return run
 
@@ -285,7 +312,7 @@ def build_ecmwf(outdir, frames, after):
 def main():
     outdir = sys.argv[1] if len(sys.argv) > 1 else "_site/data"
     os.makedirs(outdir, exist_ok=True)
-    frames, runs, errors = [], {}, []
+    frames, wide, runs, errors = [], [], {}, []
     try:
         runs["hrrr"] = build_hrrr(outdir, frames).isoformat()
     except Exception as e:
@@ -293,13 +320,15 @@ def main():
         log("HRRR failed:", e)
     hrrr_end = max((dt.datetime.fromtimestamp(f["t"], UTC) for f in frames), default=NOW)
     try:
-        runs["ecmwf"] = build_ecmwf(outdir, frames, hrrr_end).isoformat()
+        runs["ecmwf"] = build_ecmwf(outdir, frames, wide, hrrr_end if runs.get("hrrr") else NOW - dt.timedelta(hours=3)).isoformat()
     except Exception as e:
         errors.append(f"ECMWF: {e}")
         log("ECMWF failed:", e)
     frames.sort(key=lambda f: f["t"])
-    manifest = {"generated": int(NOW.timestamp()), "bounds": [[SOUTH, WEST], [NORTH, EAST]], "size": [WIDTH, HEIGHT],
-                "runs": runs, "errors": errors, "frames": frames}
+    wide.sort(key=lambda f: f["t"])
+    manifest = {"generated": int(NOW.timestamp()), "bounds": DETAIL["bounds"], "size": [DETAIL["W"], DETAIL["H"]],
+                "wideBounds": WIDE["bounds"], "wideSize": [WIDE["W"], WIDE["H"]],
+                "runs": runs, "errors": errors, "frames": frames, "wide": wide}
     with open(os.path.join(outdir, "manifest.json"), "w") as f:
         json.dump(manifest, f, separators=(",", ":"))
     log("wrote", len(frames), "frames;", "errors:", errors or "none")
