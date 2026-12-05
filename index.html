@@ -144,7 +144,7 @@ input[type=range]{width:140px;accent-color:var(--blue)}
   <button id="qWind" aria-label="Wind on or off" title="Wind"><svg viewBox="0 0 24 24"><path d="M3 8h11a3 3 0 1 0-3-3"/><path d="M3 12h16a3 3 0 1 1-3 3"/><path d="M3 16h7"/></svg></button>
   <button id="qTemp" aria-label="Temperatures on or off" title="Temperatures"><svg viewBox="0 0 24 24"><path d="M14 14.8V4a2 2 0 0 0-4 0v10.8a4 4 0 1 0 4 0z"/><path d="M12 11v6"/></svg></button>
   <div id="qLegT" class="qleg" aria-label="Temperature color key"></div>
-  <button id="qRain" aria-label="Rain totals on or off" title="Rain totals"><span class="rt">in</span></button>
+  <button id="qRain" aria-label="Rain totals on or off" title="Rain totals"><svg viewBox="0 0 24 24"><g id="drop"><path d="M7 2.5c-1.5 2.1-2.8 3.7-2.8 5.3a2.8 2.8 0 0 0 5.6 0c0-1.6-1.3-3.2-2.8-5.3z"/></g><use href="#drop" x="10"/><use href="#drop" x="5" y="10.5"/></svg></button>
   <div id="qLegR" class="qleg" aria-label="Rain totals color key"></div>
 </div>
 <div id="model"></div>
@@ -888,7 +888,6 @@ function quickState() {
   $('#qWind').classList.toggle('on', state.ov.streams || state.ov.arrows);
   $('#qTemp').classList.toggle('on', state.ov.temps);
   $('#qRain').classList.toggle('on', state.ov.qpf);
-  $('#qRain .rt').textContent = metric() ? 'mm' : 'in';
 }
 $('#qWind').onclick = () => {
   if (state.ov.streams || state.ov.arrows) { state.windPrev = { streams: state.ov.streams, arrows: state.ov.arrows }; state.ov.streams = state.ov.arrows = false; toast('Wind off'); }
