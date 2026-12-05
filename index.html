@@ -139,7 +139,7 @@ input[type=range]{width:140px;accent-color:var(--blue)}
 
 <div id="top">
   <button class="pill" id="play" aria-label="Play or pause"><span id="pi">❚❚</span><span id="ptime">Now</span></button>
-  <div id="pf"><button data-pf="now" class="on" title="Last hour of radar + next 2 hours">2 hr</button><button data-pf="week">7 days</button></div>
+  <div id="pf"><button data-pf="now" title="Last hour of radar + next 2 hours">2 hr</button><button data-pf="week">7 days</button></div>
 </div>
 <div id="ticks"></div>
 <div id="quick">
@@ -217,7 +217,7 @@ const state = {
   set: Object.assign({ opacity: 0.7, units: 'imperial', base: 'dark', opRain: 1, opTemp: 1, opWind: 1 }, store.get('settings', {})),
   spot: store.get('spot', { lat: 42.33, lon: -83.05, name: 'Detroit, MI' }),
   favs: store.get('favs', []),
-  me: null, mode: 'now',
+  me: null, mode: store.get('mode', 'now') === 'week' ? 'week' : 'now',
 };
 if (state.ov.temps && state.ov.qpf) state.ov.qpf = false;
 const save = () => { store.set('tempStyle', state.tempStyle); store.set('windPrev', state.windPrev); store.set('qpfDay', state.qpfDay); store.set('layer', state.layer); store.set('ov', state.ov); store.set('wcat', state.wcat); store.set('streamLevel', state.streamLevel); store.set('settings', state.set); };
@@ -305,7 +305,7 @@ function setLayer() {
   showFrame();
 }
 document.querySelectorAll('[data-pf]').forEach((b) => b.onclick = () => {
-  state.mode = b.dataset.pf; document.querySelectorAll('[data-pf]').forEach((x) => x.classList.toggle('on', x === b));
+  state.mode = b.dataset.pf; store.set('mode', state.mode); document.querySelectorAll('[data-pf]').forEach((x) => x.classList.toggle('on', x === b));
   frame = state.mode === 'week' ? 0 : NOW_I; setLayer(); if (needGrid()) gridFollowsSlider();
 });
 document.addEventListener('keydown', (e) => {
@@ -846,7 +846,9 @@ function legend() {
 // The legend lives in the right-hand button column, under the buttons. It folds itself away while a
 // temperature or rain-totals key is open (the map layers stay on), and comes back when the key closes.
 $('#quick').appendChild($('#legend'));
-legend.userMin = innerWidth < 600;
+legend.userMin = store.get('legendMin', innerWidth < 600);
+document.querySelectorAll('[data-pf]').forEach((x) => x.classList.toggle('on', x.dataset.pf === state.mode));
+if (state.mode === 'week') frame = 0;
 function legendFold() {
   const el = $('#legend'), keyOpen = state.ov.temps || state.ov.qpf;
   el.classList.toggle('min', keyOpen || legend.userMin);
@@ -854,7 +856,7 @@ function legendFold() {
 }
 $('#legend').onclick = () => {
   const el = $('#legend');
-  legend.userMin = !el.classList.contains('min') ? true : false;
+  legend.userMin = !el.classList.contains('min'); store.set('legendMin', legend.userMin);
   el.classList.toggle('min', legend.userMin);           // a tap always does what you'd expect, even while a key is open
   el.firstElementChild.textContent = `Legend ${legend.userMin ? '▸' : '▾'}`;
 };
