@@ -363,9 +363,9 @@ async function prepareWeek() {
   if (m) {
     const bounds = L.latLngBounds(m.bounds), wb = m.wideBounds ? L.latLngBounds(m.wideBounds) : null, wide = m.wide || [];
     const wideFor = (t) => { let best = null; wide.forEach((w) => { if (Math.abs(w.t - t) <= 5400 && (!best || Math.abs(w.t - t) < Math.abs(best.t - t))) best = w; });
-      return best && wb ? { url: `data/${best.file}`, bounds: wb } : null; };
+      return best && wb ? { url: `data/${best.file}?v=${m.generated}`, bounds: wb } : null; };
     const list = m.frames.map((f) => { const h = Math.round((f.t * 1000 - Date.now()) / 3600000);
-      return { built: true, time: f.t, src: f.src, span: f.span || 1, url: `data/${f.file}`, bounds, wide: wideFor(f.t),
+      return { built: true, time: f.t, src: f.src, span: f.span || 1, url: `data/${f.file}?v=${m.generated}`, bounds, wide: wideFor(f.t),   // ?v= so each new batch is never served from cache
         label: h <= 0 ? 'Now' : h < 48 ? `+${h} h` : `+${(h / 24).toFixed(1)} d` }; });
     list[list.length - 1].label = `+${Math.round((list[list.length - 1].time * 1000 - Date.now()) / 86400000)} days`;
     MODEL.splice(0, MODEL.length, ...list);
