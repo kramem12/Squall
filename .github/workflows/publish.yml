@@ -37,6 +37,9 @@ jobs:
 
       - name: Build 7-day forecast radar maps
         continue-on-error: true   # the site still publishes if a data source is down
+        timeout-minutes: 28
+        env:
+          SITE_URL: https://kramem12.github.io/Squall/
         run: python scripts/build_forecast.py _site/data
 
       - name: Add the app files

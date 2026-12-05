@@ -215,36 +215,96 @@ def nearest(lat_axis, lon_axis, field, G):
     return field[i, j]
 
 
+# ECMWF open data mirrors. We fetch only the two GRIB messages we need from each file
+# (using its .index byte offsets), with short retries and a hard time budget, so a busy
+# mirror can never stall the whole job.
+EC_BASES = [("aws", "https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com"),
+            ("google", "https://storage.googleapis.com/ecmwf-open-data"),
+            ("ecmwf", "https://data.ecmwf.int/forecasts")]
+EC_BUDGET_S = 18 * 60
+
+
+class Busy(Exception):
+    pass
+
+
+def get_retry(url, deadline, headers=None, tries=3):
+    err = None
+    for k in range(tries):
+        if time.time() > deadline:
+            raise Busy("time budget used up")
+        try:
+            r = SESSION.get(url, headers=headers, timeout=45)
+        except requests.RequestException as e:
+            err = e
+        else:
+            if r.status_code in (200, 206):
+                return r
+            if r.status_code == 404:
+                raise FileNotFoundError(url)
+            err = f"HTTP {r.status_code}"
+        time.sleep(4 * (k + 1))
+    raise Busy(f"{url.rsplit('/', 1)[-1]}: {err}")
+
+
+def ec_stem(base, run, step, resol):
+    return f"{base}/{run:%Y%m%d}/{run:%H}z/ifs/{resol}/oper/{run:%Y%m%d%H}0000-{step}h-oper-fc" + ("-sfc" if resol == "0p1" else "")
+
+
+def ec_step(base, run, step, resol, deadline):
+    stem = ec_stem(base, run, step, resol)
+    parts = []
+    for line in get_retry(stem + ".index", deadline).text.splitlines():
+        try:
+            j = json.loads(line)
+        except ValueError:
+            continue
+        if j.get("param") in ("tp", "ptype") and j.get("levtype", "sfc") == "sfc":
+            parts.append((int(j["_offset"]), int(j["_length"])))
+    if not parts:
+        raise RuntimeError(f"step {step}: no tp/ptype in index")
+    return b"".join(get_retry(stem + ".grib2", deadline, {"Range": f"bytes={o}-{o + n - 1}"}).content for o, n in parts)
+
+
 def build_ecmwf(outdir, frames, wide, hrrr_end):
     import pygrib
-    from ecmwf.opendata import Client
 
+    deadline = time.time() + EC_BUDGET_S
     # Only the 00 and 12 UTC runs reach 7 days, so try the newest of those first.
     base = NOW.replace(minute=0, second=0, microsecond=0)
     base -= dt.timedelta(hours=base.hour % 12)
     runs = [base - dt.timedelta(hours=12 * k) for k in range(4)]
     steps = list(range(0, 145, 3)) + list(range(150, 241, 6))
-    last_err, path = None, None
+    path, last_err = None, None
     for run in runs:
         need = [s for s in steps if NOW - dt.timedelta(hours=2) < run + dt.timedelta(hours=s) <= NOW + dt.timedelta(hours=HORIZON_H + 3)]
         if not need:
             continue
         prev = steps[max(0, steps.index(need[0]) - 1)]
         get = sorted(set(need + [prev]))
-        for source, resol in (("aws", "0p1"), ("ecmwf", "0p1"), ("aws", "0p25"), ("ecmwf", "0p25"), ("azure", "0p25")):
-            target = os.path.join(tempfile.mkdtemp(), "ec.grib2")
-            try:
-                client = Client(source=source, model="ifs", resol=resol)
+        for resol in ("0p1", "0p25"):
+            for name, url in EC_BASES:
+                if time.time() > deadline:
+                    raise Busy(f"ECMWF time budget used up ({last_err})")
                 try:
-                    client.retrieve(date=int(f"{run:%Y%m%d}"), time=run.hour, type="fc", stream="oper", step=get, param=["tp", "ptype"], target=target)
-                except Exception:
-                    client.retrieve(date=int(f"{run:%Y%m%d}"), time=run.hour, type="fc", stream="oper", step=get, param=["tp"], target=target)
-                path = target
-                log("ECMWF run", run.isoformat(), source, resol, "steps", len(get))
+                    # is this run fully published here? (its last step exists)
+                    get_retry(ec_stem(url, run, get[-1], resol) + ".index", deadline, tries=1)
+                    with cf.ThreadPoolExecutor(6) as ex:
+                        blobs = list(ex.map(lambda st: ec_step(url, run, st, resol, deadline), get))
+                    path = os.path.join(tempfile.mkdtemp(), "ec.grib2")
+                    with open(path, "wb") as f:
+                        for blob in blobs:
+                            f.write(blob)
+                    log("ECMWF run", run.isoformat(), name, resol, "steps", len(get))
+                    break
+                except FileNotFoundError:
+                    last_err = f"{run:%d %HZ} {resol} not on {name} yet"
+                    log("ECMWF", last_err)
+                except Exception as e:  # busy mirror: move on quickly
+                    last_err = f"{name} {resol}: {e}"
+                    log("ECMWF", run.isoformat(), last_err[:200])
+            if path:
                 break
-            except Exception as e:  # not published yet on this mirror / resolution
-                last_err = e
-                log("ECMWF", run.isoformat(), source, resol, "failed:", str(e)[:160])
         if path:
             break
     if not path:
@@ -308,6 +368,25 @@ def build_ecmwf(outdir, frames, wide, hrrr_end):
     return run
 
 
+def carry_over(outdir, frames, wide, hrrr_end):
+    """ECMWF was unreachable: reuse the still-current ECMWF maps from the live site."""
+    site = os.environ.get("SITE_URL", "").rstrip("/")
+    if not site:
+        return None
+    old = SESSION.get(f"{site}/data/manifest.json", timeout=30).json()
+    keep_f = [f for f in old.get("frames", []) if f.get("src") == "ecmwf" and f["t"] > hrrr_end.timestamp()]
+    keep_w = [w for w in old.get("wide", []) if w["t"] >= (NOW - dt.timedelta(hours=2)).timestamp()]
+    for item in keep_f + keep_w:
+        r = SESSION.get(f"{site}/data/{item['file']}", timeout=60)
+        r.raise_for_status()
+        with open(os.path.join(outdir, item["file"]), "wb") as f:
+            f.write(r.content)
+    frames += keep_f
+    wide += keep_w
+    log("carried over", len(keep_f), "ECMWF frames and", len(keep_w), "wide maps from the last publish")
+    return old.get("runs", {}).get("ecmwf")
+
+
 # ---------------------------------------------------------------- main
 def main():
     outdir = sys.argv[1] if len(sys.argv) > 1 else "_site/data"
@@ -324,6 +403,12 @@ def main():
     except Exception as e:
         errors.append(f"ECMWF: {e}")
         log("ECMWF failed:", e)
+        try:
+            prev_run = carry_over(outdir, frames, wide, hrrr_end)
+            if prev_run:
+                runs["ecmwf"] = prev_run
+        except Exception as e2:
+            log("carry-over failed:", e2)
     frames.sort(key=lambda f: f["t"])
     wide.sort(key=lambda f: f["t"])
     manifest = {"generated": int(NOW.timestamp()), "bounds": DETAIL["bounds"], "size": [DETAIL["W"], DETAIL["H"]],
