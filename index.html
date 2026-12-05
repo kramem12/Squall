@@ -152,7 +152,7 @@ input[type=range]{width:140px;accent-color:var(--blue)}
 <div id="dock">
 <div id="top">
   <button class="pill" id="play" aria-label="Play or pause"><span id="pi">❚❚</span><span id="ptime">Now</span></button>
-  <div id="pf"><button data-pf="now" title="Last hour of radar + next 2 hours">2 hr</button><button data-pf="week">7 days</button></div>
+  <div id="pf"><button data-pf="now" title="Last 50 minutes of radar + the next 6 hours">6 hr</button><button data-pf="week">7 days</button></div>
 </div>
 <div id="ticks"></div>
 <div id="model"></div>
@@ -260,16 +260,23 @@ map.createPane('wx').style.zIndex = 350;
 const tile = (name, attribution) => L.tileLayer(`${IEM}${name}/{z}/{x}/{y}.png?_={stamp}`, { pane: 'wx', className: 'fade', opacity: 0, maxNativeZoom: 12, maxZoom: 19, stamp: () => stamp, attribution });
 let stamp = Date.now();
 const PAST = [50, 45, 40, 35, 30, 25, 20, 15, 10, 5, 0].map((m) => ({ label: m ? `−${m} min` : 'Now', t: -m, layer: tile(`nexrad-n0q-900913${m ? '-m' + String(m).padStart(2, '0') + 'm' : ''}`, 'Radar: NOAA NEXRAD via IEM') }));
-const FUTURE = [0, 15, 30, 45, 60, 75, 90, 105, 120].map((m) => m === 0 ? PAST[PAST.length - 1] :
-  ({ label: m < 60 ? `+${m} min` : `+${m / 60} hr`, t: m, fut: true, layer: tile(`hrrr::REFD-F${String(m).padStart(4, '0')}-0`, 'Future radar: NOAA HRRR via IEM') }));
+// HRRR future radar every 15 minutes out to 6 hours
+const FUTURE = Array.from({ length: 25 }, (_, i) => i * 15).map((m) => m === 0 ? PAST[PAST.length - 1] :
+  ({ label: m < 60 ? `+${m} min` : m % 60 ? `+${Math.floor(m / 60)} h ${m % 60} m` : `+${m / 60} hr`, t: m, fut: true, layer: tile(`hrrr::REFD-F${String(m).padStart(4, '0')}-0`, 'Future radar: NOAA HRRR via IEM') }));
 const SAT = [{ label: 'Satellite', t: 0, layer: tile('goes-ir-4km-900913', 'Satellite: NOAA GOES via IEM') }];
 let frames = PAST, frame = PAST.length - 1, playing = true, timer = null;
 const allFrames = [...PAST, ...FUTURE.slice(1), ...SAT];
-const NOWF = [...PAST, ...FUTURE.slice(1)];      // "2 hr": the last 50 minutes of real radar, then 2 hours of HRRR future radar
+const NOWF = [...PAST, ...FUTURE.slice(1)];      // "6 hr": the last 50 minutes of real radar, then 6 hours of HRRR future radar
 const NOW_I = PAST.length - 1;
 function clock(t) { return new Date(Date.now() + t * 60000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
 function showFrame() {
-  allFrames.forEach((f) => f.layer.setOpacity(frames.includes(f) && frames[frame] === f ? state.set.opacity : 0));
+  const n = frames.length, near = new Set(frames === NOWF ? [-1, 0, 1, 2, 3].map((k) => frames[(frame + k + n) % n]) : frames);
+  allFrames.forEach((f) => {
+    const on = frames.includes(f) && near.has(f);
+    if (on && !map.hasLayer(f.layer)) f.layer.addTo(map);
+    if (!on && map.hasLayer(f.layer)) map.removeLayer(f.layer);
+    if (on) f.layer.setOpacity(frames[frame] === f ? state.set.opacity : 0);
+  });
   const f = frames[frame];
   const when = (t) => new Date(t * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric', ...(t % 3600 ? { minute: '2-digit' } : {}) }) + (f.interp ? ' · est.' : '');
   $('#ptime').textContent = state.layer === 'sat' ? 'Satellite'
@@ -280,7 +287,7 @@ function showFrame() {
   if (needGrid() && (frames === MODEL || (windGrid && windGrid.built && Math.abs(windGrid.t - Date.now() / 1000) > 5400))) gridFollowsSlider();
   const sc = $('#scrub'); if (sc && +sc.value !== frame) sc.value = frame;
 }
-// Color key below the timeline. 7-day maps are coloured by precipitation type; live and 2-hour
+// Color key below the timeline. 7-day maps are coloured by precipitation type; live and 6-hour
 // radar use the standard NWS reflectivity colours (radar alone can't tell rain from snow).
 const K_RAIN = ['#a6e3a0', '#6fd16a', '#38b83c', '#169a26', '#0b7a1d', '#f2e41d', '#f5bd12', '#f58c0f', '#ee4b10', '#d3141c', '#a10a18', '#ff3ad8', '#b52ad6'];
 const K_SNOW = ['#b8e3ff', '#8ccaff', '#5aa9ff', '#3381f5', '#1c5bd9', '#0f3aa8'];
@@ -308,10 +315,10 @@ function setLayer() {
   $('#model').style.display = radar ? 'block' : 'none';
   $('#model').innerHTML = radarKey(week);
   if (!frames.length) { drawModel(); return; }
-  frames.forEach((f) => f.layer && f.layer.addTo(map));
+  // tile layers are added around the current frame by showFrame()
   if (frame >= frames.length) frame = week ? 0 : NOW_I;
   if (frames.length > 1) {
-    const nowAt = (NOW_I / (NOWF.length - 1) * 100).toFixed(1);   // where "now" sits on the 2 hr track: grey past, white now, yellow future
+    const nowAt = (NOW_I / (NOWF.length - 1) * 100).toFixed(1);   // where "now" sits on the 6 hr track: grey past, white now, yellow future
     const grad = week ? 'linear-gradient(90deg,#fff,#ffd23f)' : `linear-gradient(90deg,rgba(255,255,255,.35),#fff ${nowAt}%,#ffd23f ${nowAt}%,#ffd23f)`;
     $('#ticks').innerHTML = `<span>${frames[0].label}</span><input type="range" id="scrub" min="0" max="${frames.length - 1}" step="1" value="${frame}" aria-label="Scroll through radar frames" style="--trk:${grad}"><span>${frames[frames.length - 1].label}</span>`;
     const sc = $('#scrub');
