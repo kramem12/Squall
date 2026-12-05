@@ -187,6 +187,7 @@ const state = {
   favs: store.get('favs', []),
   me: null, mode: 'past',
 };
+if (state.ov.temps && state.ov.qpf) state.ov.qpf = false;
 const save = () => { store.set('tempStyle', state.tempStyle); store.set('windPrev', state.windPrev); store.set('qpfDay', state.qpfDay); store.set('layer', state.layer); store.set('ov', state.ov); store.set('wcat', state.wcat); store.set('streamLevel', state.streamLevel); store.set('settings', state.set); };
 const metric = () => state.set.units === 'metric';
 
@@ -798,7 +799,7 @@ function renderPanel() {
   document.querySelectorAll('[data-sl]').forEach((b) => b.onclick = () => { state.streamLevel = b.dataset.sl; save(); renderPanel(); loadWindGrid(true); });
   document.querySelectorAll('[data-w]').forEach((b) => b.onclick = () => { const k = b.dataset.w;
     state.wcat = state.wcat.includes(k) ? state.wcat.filter((x) => x !== k) : [...state.wcat, k]; save(); renderPanel(); redrawAlerts(); });
-  document.querySelectorAll('.sw').forEach((c) => c.onchange = () => { state.ov[c.dataset.k] = c.checked; save(); renderPanel(); applyOverlay(c.dataset.k); });
+  document.querySelectorAll('.sw').forEach((c) => c.onchange = () => { state.ov[c.dataset.k] = c.checked; exclusive(c.dataset.k); save(); renderPanel(); applyOverlay(c.dataset.k); });
   quickState();
 }
 // quick toggles on the map
@@ -813,8 +814,11 @@ $('#qWind').onclick = () => {
   else { state.ov.streams = state.windPrev.streams; state.ov.arrows = state.windPrev.arrows; if (!state.ov.streams && !state.ov.arrows) state.ov.streams = true; toast('Wind on'); }
   save(); renderPanel(); applyOverlay('streams');
 };
-$('#qTemp').onclick = () => { state.ov.temps = !state.ov.temps; save(); renderPanel(); applyOverlay('temps'); toast(state.ov.temps ? 'Temperatures on' : 'Temperatures off'); };
-$('#qRain').onclick = () => { state.ov.qpf = !state.ov.qpf; save(); renderPanel(); applyOverlay('qpf');
+// temperatures and rain totals are one-at-a-time: turning one on turns the other off
+const OTHER = { temps: 'qpf', qpf: 'temps' };
+function exclusive(k) { const o = OTHER[k]; if (o && state.ov[k] && state.ov[o]) { state.ov[o] = false; applyOverlay(o); } }
+$('#qTemp').onclick = () => { state.ov.temps = !state.ov.temps; exclusive('temps'); save(); renderPanel(); applyOverlay('temps'); toast(state.ov.temps ? 'Temperatures on' : 'Temperatures off'); };
+$('#qRain').onclick = () => { state.ov.qpf = !state.ov.qpf; exclusive('qpf'); save(); renderPanel(); applyOverlay('qpf');
   toast(!state.ov.qpf ? 'Rain totals off' : weekBuilt() ? 'Rain totals: running total to the slider time' : `Rain totals: ${QPF_DAYS.find(([k]) => k === state.qpfDay)?.[1]} (change in ☰)`); };
 function applyOverlay(k) {
   if (k === 'tracks') loadTracks();
