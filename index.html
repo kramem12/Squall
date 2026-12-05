@@ -216,7 +216,7 @@ function setLayer() {
   $('#play').style.visibility = frames.length ? 'visible' : 'hidden';
   $('#ticks').style.display = frames.length > 1 ? 'flex' : 'none';
   $('#model').style.display = radar && state.mode !== 'past' ? 'block' : 'none';
-  $('#model').textContent = week ? 'Forecast model precipitation, not real radar: rain green → red, snow blue. Less certain each day out.' : 'Future radar is the HRRR model forecast';
+  $('#model').textContent = week ? `${model && model.src === 'best' ? 'Global forecast model' : 'NWS National Blend of Models'} precipitation, not real radar: rain green → red, snow blue. Hourly to 36 h, then 3-hourly. Less certain each day out.` : 'Future radar is the HRRR model forecast';
   if (!frames.length) { drawModel(); return; }
   frames.forEach((f) => f.layer && f.layer.addTo(map));
   if (frame >= frames.length) frame = state.mode === 'past' ? frames.length - 1 : 0;
@@ -258,26 +258,36 @@ function fitCanvas(c, cx) {
 }
 const mcv = paneCanvas('modelPane', 355), mctx = mcv.getContext('2d'), mimg = document.createElement('canvas'), miCtx = mimg.getContext('2d');
 let model = null, modelReq = 0, MODEL = [];
-const GN = 11;
+const GN = 15;
 async function loadModel(force) {
   const b = map.getBounds(), z = map.getZoom();
   if (!force && model && model.bounds.contains(b) && Math.abs(model.zoom - z) < 2) return;
   const id = ++modelReq, pb = b.pad(0.35), lats = [], lons = [];
   for (let i = 0; i < GN; i++) { lats.push(pb.getSouth() + (pb.getNorth() - pb.getSouth()) * i / (GN - 1)); lons.push(pb.getWest() + (pb.getEast() - pb.getWest()) * i / (GN - 1)); }
   const pts = []; lats.forEach((la) => lons.forEach((lo) => pts.push([la, lo])));
+  const q = `https://api.open-meteo.com/v1/forecast?latitude=${pts.map((p) => p[0].toFixed(2))}&longitude=${pts.map((p) => (((p[1] + 540) % 360) - 180).toFixed(2))}&hourly=precipitation,snowfall&forecast_days=8&timeformat=unixtime`;
+  // National Blend of Models (NWS's calibrated blend of 100+ models) first; best available global model where NBM has no data.
+  const fetchModel = async (models) => { const d = await getJSON(q + (models ? `&models=${models}` : '')); return Array.isArray(d) ? d : [d]; };
+  const filled = (list) => list.filter((x) => x.hourly.precipitation.slice(0, 48).some((v) => v != null)).length / list.length;
   try {
-    const d = await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${pts.map((p) => p[0].toFixed(2))}&longitude=${pts.map((p) => (((p[1] + 540) % 360) - 180).toFixed(2))}&hourly=precipitation,snowfall&forecast_days=7&timeformat=unixtime`);
+    let list, src = 'nbm';
+    try { list = await fetchModel('ncep_nbm_conus'); if (filled(list) < 0.5) throw 0; } catch { list = await fetchModel(''); src = 'best'; }
+    if (src === 'nbm' && filled(list) < 1) { try { const g = await fetchModel(''); list = list.map((x, i) => x.hourly.precipitation.slice(0, 48).some((v) => v != null) ? x : g[i]); } catch {} }
     if (id !== modelReq) return;
-    const list = Array.isArray(d) ? d : [d], times = list[0].hourly.time;
+    const times = list[0].hourly.time;
     const start = Math.max(0, times.findIndex((t) => t * 1000 >= Date.now() - 30 * 60000));
-    model = { bounds: pb, zoom: z, lats, lons, pr: list.map((x) => x.hourly.precipitation), sn: list.map((x) => x.hourly.snowfall) };
+    model = { bounds: pb, zoom: z, lats, lons, src, pr: list.map((x) => x.hourly.precipitation), sn: list.map((x) => x.hourly.snowfall) };
     const keep = MODEL.length && frames === MODEL ? MODEL[frame]?.time : null;
-    const next = times.slice(start).map((t, j) => ({ model: true, time: t, idx: start + j,
-      label: j === 0 ? 'Now' : j < 48 ? `+${j} h` : `+${(j / 24).toFixed(j % 24 ? 1 : 0)} d` }));
-    next[next.length - 1].label = `+${Math.round(next.length / 24)} days`;
+    // hourly for the first 36 h (where the blend is hourly), then every 3 h out to 7 days
+    const next = [];
+    for (let j = 0; start + j < times.length && j <= 168; j += j < 36 ? 1 : 3) {
+      next.push({ model: true, time: times[start + j], idx: start + j, span: j < 36 ? 1 : 3,
+        label: j === 0 ? 'Now' : j < 48 ? `+${j} h` : `+${(j / 24).toFixed(j % 24 ? 1 : 0)} d` });
+    }
+    next[next.length - 1].label = `+${Math.round((next[next.length - 1].idx - start) / 24)} days`;
     MODEL.splice(0, MODEL.length, ...next);
     if (keep != null) frame = Math.max(0, MODEL.findIndex((f) => f.time === keep));
-    if (frames === MODEL && $('#scrub') && +$('#scrub').max !== MODEL.length - 1) setLayer(); else drawModel();
+    if (frames === MODEL && (!$('#scrub') || +$('#scrub').max !== MODEL.length - 1)) setLayer(); else drawModel();
   } catch { toast('7-day forecast unavailable right now'); }
 }
 function precipColor(mm, snow) {
@@ -293,7 +303,9 @@ function drawModel() {
   const im = miCtx.createImageData(GN, GN);
   for (let r = 0; r < GN; r++) for (let c = 0; c < GN; c++) {
     const i = r * GN + c, o = ((GN - 1 - r) * GN + c) * 4;
-    const col = precipColor(model.pr[i][f.idx], (model.sn[i][f.idx] || 0) > 0);
+    let mm = 0, sn = 0;
+    for (let k = 0; k < f.span; k++) { mm += model.pr[i][f.idx - k] || 0; sn += model.sn[i][f.idx - k] || 0; }
+    const col = precipColor(mm / f.span, sn > 0);
     im.data[o] = col[0]; im.data[o + 1] = col[1]; im.data[o + 2] = col[2]; im.data[o + 3] = col[3];
   }
   miCtx.putImageData(im, 0, 0);
