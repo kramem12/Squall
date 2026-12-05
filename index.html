@@ -309,6 +309,7 @@ function showFrame() {
     : f.time != null ? `${f.label} · ${when(f.time)}`       // 7-day frames carry a real timestamp
     : `${f.label} · ${clock(f.t)}`;
   showWapi(); shownNow.push(...showBuilt()); present(shownNow); drawModel();
+  if (frames === NOWF && f) { const k = f.built ? 'type' : 'nws'; if ($('#model').dataset.k !== k) { $('#model').dataset.k = k; $('#model').innerHTML = radarKey(f.built); } }
   if (needGrid() && (frames === MODEL || (windGrid && windGrid.built && Math.abs(windGrid.t - Date.now() / 1000) > 5400))) gridFollowsSlider();
   const sc = $('#scrub'); if (sc && +sc.value !== frame) sc.value = frame;
 }
@@ -338,7 +339,7 @@ function setLayer() {
   $('#play').style.visibility = frames.length ? 'visible' : 'hidden';
   $('#ticks').style.display = frames.length > 1 ? 'flex' : 'none';
   $('#model').style.display = radar ? 'block' : 'none';
-  $('#model').innerHTML = radarKey(week);
+  $('#model').innerHTML = radarKey(week); $('#model').dataset.k = week ? 'type' : 'nws';
   if (!frames.length) { drawModel(); return; }
   // tile layers are added around the current frame by showFrame()
   if (frame >= frames.length) frame = week ? 0 : NOW_I;
@@ -521,7 +522,7 @@ function setNowFrames(m) {
   NOWF.splice(PAST.length);
   if (fut.length >= 12) {
     const bounds = L.latLngBounds(m.bounds), v = m.nowGenerated || m.generated;
-    fut.forEach((f) => { const mins = Math.round((f.t * 1000 - Date.now()) / 60000);
+    fut.forEach((f) => { const mins = Math.max(5, Math.round((f.t * 1000 - Date.now()) / 300000) * 5);
       NOWF.push({ built: true, fut: true, time: f.t, interp: !!f.interp, src: 'hrrr', url: `data/${f.file}?v=${v}`, bounds,
         label: mins < 60 ? `+${mins} min` : `+${Math.floor(mins / 60)} h ${mins % 60} m` }); });
     NOWF[NOWF.length - 1].label = `+${Math.round((fut[fut.length - 1].t * 1000 - Date.now()) / 3600000)} hr`;

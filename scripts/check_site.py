@@ -83,10 +83,14 @@ def run(p, name, opts):
         page.wait_for_timeout(2500)          # let the first frames load
         vals, t0 = [], time.time()
         clip = {"x": 0, "y": 0, "width": opts["viewport"]["width"] - 60, "height": opts["viewport"]["height"] - 330}
+        labels = []
         while time.time() - t0 < seconds:
+            labels.append(text("#ptime"))
             vals.append(radar_amount(page.screenshot(clip=clip)))
         v = np.array(vals)
-        drops = [(v[i] - v[i + 1]) / v[i] for i in range(len(v) - 1) if v[i] > 0.002]
+        drops = [(v[i] - v[i + 1]) / v[i] if v[i] > 0.002 else 0 for i in range(len(v) - 1)]
+        big = [f"{labels[i]} -> {labels[i + 1]}: -{d:.0%}" for i, d in enumerate(drops) if d > 0.3]
+        log["flicker"][label + "_drops"] = big
         log["flicker"][label] = {"samples": len(v), "mean_radar": round(float(v.mean()), 4),
                                  "worst_drop": round(max(drops), 3) if drops else 0.0,
                                  "flash_like": int(sum(d > 0.5 for d in drops))}
