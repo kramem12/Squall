@@ -102,7 +102,7 @@ jobs:
           python-version: "3.12"
       - name: Install a headless browser
         run: |
-          pip install playwright==1.49.1
+          pip install playwright==1.49.1 numpy pillow
           python -m playwright install --with-deps chromium
       - name: Give the new version a minute to go live
         run: sleep 60
