@@ -271,7 +271,7 @@ function clock(t) { return new Date(Date.now() + t * 60000).toLocaleTimeString([
 function showFrame() {
   allFrames.forEach((f) => f.layer.setOpacity(frames.includes(f) && frames[frame] === f ? state.set.opacity : 0));
   const f = frames[frame];
-  const when = (t) => new Date(t * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric' });
+  const when = (t) => new Date(t * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric', ...(t % 3600 ? { minute: '2-digit' } : {}) }) + (f.interp ? ' · est.' : '');
   $('#ptime').textContent = state.layer === 'sat' ? 'Satellite'
     : innerWidth < 600 ? (f.time != null ? when(f.time) : clock(f.t))   // phones: just the time; the slider shows how far ahead
     : f.time != null ? `${f.label} · ${when(f.time)}`       // 7-day frames carry a real timestamp
@@ -322,7 +322,7 @@ function setLayer() {
   } else $('#ticks').innerHTML = '';
   $('#play').querySelector('#pi').style.display = frames.length > 1 ? '' : 'none';
   if (playing && frames.length > 1) {
-    const step = week ? 550 : 420;
+    const step = week ? 240 : 380;     // 7 days now has a frame every 15 min (hourly after 2 days)
     document.documentElement.style.setProperty('--fade', `${Math.round(step * 0.9)}ms`);
     let hold = 0;
     timer = setInterval(() => {
@@ -454,7 +454,7 @@ async function prepareWeek() {
     const wideFor = (t) => { let best = null; wide.forEach((w) => { if (Math.abs(w.t - t) <= 5400 && (!best || Math.abs(w.t - t) < Math.abs(best.t - t))) best = w; });
       return best && wb ? { url: `data/${best.file}?v=${m.generated}`, bounds: wb } : null; };
     const list = m.frames.map((f) => { const h = Math.round((f.t * 1000 - Date.now()) / 3600000);
-      return { built: true, time: f.t, src: f.src, span: f.span || 1, url: `data/${f.file}?v=${m.generated}`, bounds, wide: wideFor(f.t),   // ?v= so each new batch is never served from cache
+      return { built: true, time: f.t, src: f.src, span: f.span || 1, interp: !!f.interp, url: `data/${f.file}?v=${m.generated}`, bounds, wide: wideFor(f.t),   // ?v= so each new batch is never served from cache
         label: h <= 0 ? 'Now' : h < 48 ? `+${h} h` : `+${(h / 24).toFixed(1)} d` }; });
     list[list.length - 1].label = `+${Math.round((list[list.length - 1].time * 1000 - Date.now()) / 86400000)} days`;
     MODEL.splice(0, MODEL.length, ...list);

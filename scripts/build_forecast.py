@@ -65,6 +65,7 @@ REG["lon"] = (REG["west"] + REG["dx"] * np.arange(REG["nx"]))[None, :].repeat(RE
 REG["lat"] = (REG["south"] + REG["dx"] * (REG["ny"] - 1) - REG["dx"] * np.arange(REG["ny"]))[:, None].repeat(REG["nx"], 1)   # row 0 = north
 HRRR_WX = {}                   # valid unix time -> dict(u, v, t, apcp, mask) on REG
 EC_WX = {}                     # valid unix time -> dict(u, v, t, tp) on REG
+SHARP = {}                     # valid unix time -> (dBZ as uint8 = 2*(dBZ+10), 0 = none; ptype) on DETAIL, for in-between frames
 
 
 def unit_xyz(lat, lon):
@@ -99,6 +100,11 @@ def colourize(dbz, ptype):
         sel = (ptype == code) & (k >= 0)
         out[sel] = OFFSET[name] + k[sel]
     return out
+
+
+def keep(t, dbz, ptype, src):
+    q = np.where(np.isfinite(dbz), np.clip(np.rint((dbz + 10) * 2), 1, 255), 0).astype(np.uint8)
+    SHARP[t] = (q, ptype.astype(np.uint8), src)
 
 
 def save_png(idx, path):
@@ -213,9 +219,62 @@ def build_hrrr(outdir, frames):
         name = f"hrrr_{valid:%Y%m%d%H}.png"
         save_png(colourize(dbz, ptype), os.path.join(outdir, name))
         frames.append({"t": int(valid.timestamp()), "src": "hrrr", "file": name})
+        keep(int(valid.timestamp()), dbz, ptype, "hrrr")
         grbs.close()
     log("HRRR frames", len(hours))
+    try:
+        build_hrrr_subhourly(run, outdir, frames, lookup, tmp)
+    except Exception as e:                                   # optional: gaps are filled by motion estimates instead
+        log("HRRR 15-minute data skipped:", e)
     return run
+
+
+def build_hrrr_subhourly(run, outdir, frames, lookup, tmp):
+    """Real 15-minute HRRR reflectivity (the sub-hourly product, first 18 hours).
+    Precipitation type is taken from the nearest hourly frame."""
+    import re
+    import pygrib
+    nn, inside = lookup
+    have = {f["t"] for f in frames}
+    jobs = []
+    for fxx in range(1, 19):
+        url = hrrr_url(run, fxx).replace("wrfsfcf", "wrfsubhf")
+        lines = SESSION.get(url + ".idx", timeout=30).text.strip().splitlines()
+        starts = [int(l.split(":")[1]) for l in lines]
+        for i, l in enumerate(lines):
+            if ":REFC:entire atmosphere:" not in l:
+                continue
+            m = re.search(r":(\d+) min fcst", l)
+            h = re.search(r":(\d+) hour fcst", l)
+            mins = int(m.group(1)) if m else int(h.group(1)) * 60 if h else None
+            if mins is None:
+                continue
+            t = int((run + dt.timedelta(minutes=mins)).timestamp())
+            if t in have or t < (NOW - dt.timedelta(minutes=40)).timestamp():
+                continue
+            jobs.append((t, url, starts[i], starts[i + 1] - 1 if i + 1 < len(lines) else ""))
+    def fetch(job):
+        t, url, a, b = job
+        r = SESSION.get(url, headers={"Range": f"bytes={a}-{b}"}, timeout=60)
+        r.raise_for_status()
+        path = os.path.join(tmp, f"subh_{t}.grib2")
+        with open(path, "wb") as f:
+            f.write(r.content)
+        return t, path
+    with cf.ThreadPoolExecutor(8) as ex:
+        got = list(ex.map(fetch, jobs))
+    hourly = sorted(k for k, v in SHARP.items() if v[2] == "hrrr")
+    for t, path in got:
+        g = next(iter(pygrib.open(path)))
+        vals = np.ma.filled(g.values, np.nan).ravel()
+        dbz = np.where(inside, vals[nn], np.nan).reshape(DETAIL["H"], DETAIL["W"])
+        near = min(hourly, key=lambda k: abs(k - t)) if hourly else None
+        ptype = SHARP[near][1] if near else np.zeros(dbz.shape, np.uint8)
+        name = f"hrrr_{dt.datetime.fromtimestamp(t, UTC):%Y%m%d%H%M}.png"
+        save_png(colourize(dbz, ptype), os.path.join(outdir, name))
+        frames.append({"t": t, "src": "hrrr", "file": name})
+        keep(t, dbz, ptype, "hrrr")
+    log("HRRR 15-minute frames", len(got))
 
 
 # ---------------------------------------------------------------- ECMWF
@@ -408,6 +467,7 @@ def build_ecmwf(outdir, frames, wide, hrrr_end):
             name = f"ecmwf_{valid:%Y%m%d%H}.png"
             save_png(colourize(dbz, ptype), os.path.join(outdir, name))
             frames.append({"t": int(valid.timestamp()), "src": "ecmwf", "file": name, "span": b - a})
+            keep(int(valid.timestamp()), dbz, ptype, "ecmwf")
     log("ECMWF frames", sum(f["src"] == "ecmwf" for f in frames))
     return run
 
@@ -429,6 +489,45 @@ def carry_over(outdir, frames, wide, hrrr_end):
     wide += keep_w
     log("carried over", len(keep_f), "ECMWF frames and", len(keep_w), "wide maps from the last publish")
     return old.get("runs", {}).get("ecmwf")
+
+
+# ---------------------------------------------------------------- in-between frames
+def build_tweens(outdir, frames):
+    """Fill gaps between sharp frames by estimating how the precipitation moves (optical flow) and
+    shifting both neighbours part-way along that motion. Every 15 minutes up to 48 h, hourly after that.
+    These frames are marked "interp": the app labels them as estimates."""
+    import cv2
+    ts = sorted(SHARP)
+    made = 0
+    for a, b in zip(ts, ts[1:]):
+        gap = b - a
+        step = 900 if b - NOW.timestamp() <= 48 * 3600 else 3600
+        n = int(round(gap / step)) - 1
+        if n < 1 or gap > 6 * 3600:
+            continue
+        qa, pa, _ = SHARP[a]
+        qb, pb, src = SHARP[b]
+        small = lambda q: cv2.resize(q, (q.shape[1] // 2, q.shape[0] // 2), interpolation=cv2.INTER_AREA)
+        flow = cv2.calcOpticalFlowFarneback(small(qa), small(qb), None, 0.5, 4, 21, 3, 7, 1.5, 0)
+        flow = cv2.resize(flow, (qa.shape[1], qa.shape[0]), interpolation=cv2.INTER_LINEAR) * 2.0
+        gy, gx = np.mgrid[0:qa.shape[0], 0:qa.shape[1]].astype(np.float32)
+        fa, fb = qa.astype(np.float32), qb.astype(np.float32)
+        for k in range(1, n + 1):
+            w = k / (n + 1)
+            ax, ay = gx - w * flow[..., 0], gy - w * flow[..., 1]                   # where this pixel was in frame a
+            bx, by = gx + (1 - w) * flow[..., 0], gy + (1 - w) * flow[..., 1]       # where it will be in frame b
+            va = cv2.remap(fa, ax, ay, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+            vb = cv2.remap(fb, bx, by, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+            q = (1 - w) * va + w * vb
+            dbz = np.where(q >= 1, q / 2 - 10, np.nan)
+            src_p, sx, sy = (pa, ax, ay) if w < 0.5 else (pb, bx, by)
+            ptype = cv2.remap(src_p, sx, sy, cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+            t = a + int(round(w * gap))
+            name = f"{src}_{dt.datetime.fromtimestamp(t, UTC):%Y%m%d%H%M}_est.png"
+            save_png(colourize(dbz, ptype), os.path.join(outdir, name))
+            frames.append({"t": t, "src": src, "file": name, "interp": True})
+            made += 1
+    log("in-between frames", made)
 
 
 # ---------------------------------------------------------------- wind / temperature / totals grids
@@ -515,10 +614,15 @@ def main():
                 runs["ecmwf"] = prev_run
         except Exception as e2:
             log("carry-over failed:", e2)
+    try:
+        build_tweens(outdir, frames)
+    except Exception as e:
+        errors.append(f"in-between frames: {e}")
+        log("in-between frames failed:", e)
     frames.sort(key=lambda f: f["t"])
     wide.sort(key=lambda f: f["t"])
     try:
-        wx = build_grids(outdir, [f["t"] for f in frames])
+        wx = build_grids(outdir, [f["t"] for f in frames if not f.get("interp") and f["t"] % 3600 == 0])
     except Exception as e:
         wx = []
         errors.append(f"grids: {e}")
