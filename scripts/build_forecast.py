@@ -58,6 +58,14 @@ DETAIL = make_grid(-131.0, -60.0, 20.0, 55.5, 2520)
 WIDE = make_grid(-170.0, -50.0, 7.0, 72.0, 1600)
 HRRR_WIDE_MASK = None          # wide-map pixels that HRRR covers, filled in by build_hrrr
 
+# Regular 0.25 degree grid over North America for wind, temperature and precipitation totals.
+# The app reads these numbers straight from small PNGs, so it never has to call a weather API for the map.
+REG = {"west": -170.0, "south": 7.0, "dx": 0.25, "nx": 481, "ny": 261}
+REG["lon"] = (REG["west"] + REG["dx"] * np.arange(REG["nx"]))[None, :].repeat(REG["ny"], 0)
+REG["lat"] = (REG["south"] + REG["dx"] * (REG["ny"] - 1) - REG["dx"] * np.arange(REG["ny"]))[:, None].repeat(REG["nx"], 1)   # row 0 = north
+HRRR_WX = {}                   # valid unix time -> dict(u, v, t, apcp, mask) on REG
+EC_WX = {}                     # valid unix time -> dict(u, v, t, tp) on REG
+
 
 def unit_xyz(lat, lon):
     la, lo = np.radians(lat), np.radians(lon)
@@ -117,7 +125,9 @@ def latest_hrrr_run():
     raise RuntimeError("no recent HRRR run with 48 h forecasts")
 
 
-WANT = {"REFC": ":REFC:entire atmosphere:", "CSNOW": ":CSNOW:surface:", "CFRZR": ":CFRZR:surface:", "CICEP": ":CICEP:surface:"}
+WANT = {"REFC": ":REFC:entire atmosphere:", "CSNOW": ":CSNOW:surface:", "CFRZR": ":CFRZR:surface:", "CICEP": ":CICEP:surface:",
+        "UGRD": ":UGRD:10 m above ground:", "VGRD": ":VGRD:10 m above ground:", "TMP": ":TMP:2 m above ground:",
+        "APCP": ":APCP:surface:0-"}   # precipitation accumulated since the run started
 
 
 def hrrr_fetch(run, fxx, folder):
@@ -125,10 +135,11 @@ def hrrr_fetch(run, fxx, folder):
     lines = SESSION.get(hrrr_url(run, fxx, idx=True), timeout=30).text.strip().splitlines()
     starts = [int(l.split(":")[1]) for l in lines]
     path = os.path.join(folder, f"hrrr_{fxx:02d}.grib2")
+    got = []
     with open(path, "wb") as f:
         for key, pat in WANT.items():
             for i, l in enumerate(lines):
-                if pat in l and " ave" not in l and "acc" not in l:
+                if pat in l and " ave" not in l and (key == "APCP") == ("acc" in l):
                     end = starts[i + 1] - 1 if i + 1 < len(lines) else ""
                     for attempt in range(3):
                         r = SESSION.get(hrrr_url(run, fxx), headers={"Range": f"bytes={starts[i]}-{end}"}, timeout=60)
@@ -138,8 +149,9 @@ def hrrr_fetch(run, fxx, folder):
                         time.sleep(2 + attempt * 3)
                     else:
                         raise RuntimeError(f"HRRR f{fxx:02d} {key}: HTTP {r.status_code}")
+                    got.append(key)
                     break
-    return path
+    return path, got
 
 
 def build_hrrr(outdir, frames):
@@ -154,11 +166,10 @@ def build_hrrr(outdir, frames):
         paths = dict(zip(hours, ex.map(lambda f: hrrr_fetch(run, f, tmp), hours)))
     lookup = None
     for fxx in hours:
-        grbs = pygrib.open(paths[fxx])
-        fields = {}
-        for g in grbs:
-            fields.setdefault(g.shortName.lower(), g)
-        refc = fields.get("refc")
+        path, keys = paths[fxx]
+        grbs = pygrib.open(path)
+        fields = dict(zip(keys, grbs))           # messages are in the order we wrote them
+        refc = fields.get("REFC")
         if refc is None:
             log("HRRR f%02d has no REFC, skipped" % fxx)
             continue
@@ -171,15 +182,34 @@ def build_hrrr(outdir, frames):
             global HRRR_WIDE_MASK
             wd, _ = tree.query(unit_xyz(WIDE["lat"].ravel(), WIDE["lon"].ravel()), k=1, workers=-1)
             HRRR_WIDE_MASK = (wd < 4.0 / 6371.0).reshape(WIDE["H"], WIDE["W"])
+            rd, rnn = tree.query(unit_xyz(REG["lat"].ravel(), REG["lon"].ravel()), k=1, workers=-1)
+            reg = (rnn, (rd < 4.0 / 6371.0).reshape(REG["ny"], REG["nx"]))
+            # HRRR winds are relative to its Lambert grid: angle to rotate them to true north/east
+            try:
+                lov, latin = refc["LoVInDegrees"], refc["Latin1InDegrees"]
+            except Exception:
+                lov, latin = 262.5, 38.5
+            cone = math.sin(math.radians(latin))
+            ang = np.radians(cone * (((lon.ravel() - lov + 180) % 360) - 180))
+            rot = (np.cos(ang), np.sin(ang))
         nn, inside = lookup
         vals = np.ma.filled(refc.values, np.nan).ravel()
         dbz = np.where(inside, vals[nn], np.nan).reshape(DETAIL["H"], DETAIL["W"])
         ptype = np.zeros(dbz.shape, np.uint8)
-        for name, code in (("csnow", 1), ("cfrzr", 2), ("cicep", 2)):
+        for name, code in (("CSNOW", 1), ("CFRZR", 2), ("CICEP", 2)):
             if name in fields:
                 v = np.ma.filled(fields[name].values, 0).ravel()[nn].reshape(DETAIL["H"], DETAIL["W"])
                 ptype[v >= 0.5] = code
         valid = run + dt.timedelta(hours=fxx)
+        if all(k in fields for k in ("UGRD", "VGRD", "TMP")):
+            rnn, rmask = reg
+            ug, vg = (np.ma.filled(fields[k].values, np.nan).ravel() for k in ("UGRD", "VGRD"))
+            c, s_ = rot
+            ue, ve = c * ug + s_ * vg, -s_ * ug + c * vg
+            pick = lambda a: a[rnn].reshape(REG["ny"], REG["nx"]).astype(np.float32)
+            HRRR_WX[int(valid.timestamp())] = {
+                "u": pick(ue), "v": pick(ve), "t": pick(np.ma.filled(fields["TMP"].values, np.nan).ravel() - 273.15),
+                "apcp": pick(np.ma.filled(fields["APCP"].values, 0).ravel()) if "APCP" in fields else None, "mask": rmask}
         name = f"hrrr_{valid:%Y%m%d%H}.png"
         save_png(colourize(dbz, ptype), os.path.join(outdir, name))
         frames.append({"t": int(valid.timestamp()), "src": "hrrr", "file": name})
@@ -260,7 +290,7 @@ def ec_step(base, run, step, resol, deadline):
             j = json.loads(line)
         except ValueError:
             continue
-        if j.get("param") in ("tp", "ptype") and j.get("levtype", "sfc") == "sfc":
+        if j.get("param") in ("tp", "ptype", "10u", "10v", "2t") and j.get("levtype", "sfc") == "sfc":
             parts.append((int(j["_offset"]), int(j["_length"])))
     if not parts:
         raise RuntimeError(f"step {step}: no tp/ptype in index")
@@ -312,7 +342,7 @@ def build_ecmwf(outdir, frames, wide, hrrr_end):
         raise RuntimeError(f"ECMWF unavailable: {last_err}")
 
     # keep only North America from each global field, so memory stays small
-    tp, pt, crop = {}, {}, None
+    tp, pt, sfc, crop = {}, {}, {}, None
     for g in pygrib.open(path):
         if crop is None:
             lat, lon = g.latlons()
@@ -325,10 +355,13 @@ def build_ecmwf(outdir, frames, wide, hrrr_end):
             la_c, lo_c = la[rows], lo[cols]
             del lat, lon
         v = crop(np.ma.filled(g.values, np.nan)).astype(np.float32)
+        st = int(g.endStep)
         if g.shortName == "tp":
-            tp[int(g.endStep)] = v
+            tp[st] = v
         elif g.shortName == "ptype":
-            pt[int(g.endStep)] = v
+            pt[st] = v
+        elif g.shortName in ("10u", "10v", "2t"):
+            sfc.setdefault(st, {})[g.shortName] = v
     if crop is None:
         raise RuntimeError("ECMWF file had no fields")
     (ds, dw), (dn, de) = DETAIL["bounds"]
@@ -345,6 +378,12 @@ def build_ecmwf(outdir, frames, wide, hrrr_end):
                 ptype[c == k] = p
         return dbz, ptype
 
+    for st in sorted(tp):
+        f = sfc.get(st, {})
+        if all(k in f for k in ("10u", "10v", "2t")):
+            EC_WX[int((run + dt.timedelta(hours=st)).timestamp())] = {
+                "u": bilinear(la_c, lo_c, f["10u"], REG), "v": bilinear(la_c, lo_c, f["10v"], REG),
+                "t": bilinear(la_c, lo_c, f["2t"] - 273.15, REG), "tp": bilinear(la_c, lo_c, tp[st] * 1000.0, REG)}
     steps_sorted = sorted(tp)
     for a, b in zip(steps_sorted, steps_sorted[1:]):
         if b not in need:
@@ -388,6 +427,68 @@ def carry_over(outdir, frames, wide, hrrr_end):
     return old.get("runs", {}).get("ecmwf")
 
 
+# ---------------------------------------------------------------- wind / temperature / totals grids
+def ec_at(t):
+    """ECMWF fields at time t, linearly interpolated between its 3- or 6-hourly steps."""
+    ks = sorted(EC_WX)
+    if not ks or t < ks[0] - 5400 or t > ks[-1] + 5400:
+        return None
+    if t <= ks[0]:
+        return EC_WX[ks[0]]
+    if t >= ks[-1]:
+        return EC_WX[ks[-1]]
+    i = int(np.searchsorted(ks, t))
+    a, b = ks[i - 1], ks[i]
+    w = (t - a) / (b - a)
+    return {k: EC_WX[a][k] * (1 - w) + EC_WX[b][k] * w for k in ("u", "v", "t", "tp")}
+
+
+def enc(x, lo, hi):
+    return np.clip(np.rint((np.nan_to_num(x, nan=lo) - lo) / (hi - lo) * 254) + 1, 1, 255).astype(np.uint8)
+
+
+def build_grids(outdir, times):
+    """One wind+temperature PNG and one precipitation-total PNG per radar frame time.
+    Wind/temp PNG: R = east wind, G = north wind (-50..50 m/s), B = temperature (-60..50 C); 0,0,0 = no data.
+    Totals PNG (greyscale): sqrt(mm) * 8, i.e. 255 is about 1 m. Totals count from the first frame (now)."""
+    if not times:
+        return []
+    t0 = times[0]
+    h_times = sorted(HRRR_WX)
+    h_end = h_times[-1] if h_times else None
+    h_base = HRRR_WX.get(h_times[0], {}).get("apcp") if h_times else None
+    e0 = ec_at(t0)
+    out = []
+    for t in times:
+        e, h = ec_at(t), HRRR_WX.get(t)
+        if e is None and h is None:
+            continue
+        shape = (REG["ny"], REG["nx"])
+        u = e["u"].copy() if e else np.full(shape, np.nan, np.float32)
+        v = e["v"].copy() if e else np.full(shape, np.nan, np.float32)
+        tc = e["t"].copy() if e else np.full(shape, np.nan, np.float32)
+        acc = (e["tp"] - e0["tp"]) if (e and e0) else np.zeros(shape, np.float32)
+        if h is not None:
+            m = h["mask"]
+            u[m], v[m], tc[m] = h["u"][m], h["v"][m], h["t"][m]
+            if h["apcp"] is not None and h_base is not None:
+                acc[m] = (h["apcp"] - h_base)[m]
+        elif h_end is not None and t > h_end and HRRR_WX[h_end]["apcp"] is not None and h_base is not None and e and ec_at(h_end):
+            # past the end of HRRR: HRRR's total so far, then ECMWF's increase from there
+            m = HRRR_WX[h_end]["mask"]
+            acc[m] = ((HRRR_WX[h_end]["apcp"] - h_base) + (e["tp"] - ec_at(h_end)["tp"]))[m]
+        nodata = ~np.isfinite(u) | ~np.isfinite(v) | ~np.isfinite(tc)
+        rgb = np.stack([enc(u, -50, 50), enc(v, -50, 50), enc(tc, -60, 50)], -1)
+        rgb[nodata] = 0
+        stamp = dt.datetime.fromtimestamp(t, UTC).strftime("%Y%m%d%H")
+        Image.fromarray(rgb, "RGB").save(os.path.join(outdir, f"wx_{stamp}.png"), optimize=True)
+        a = np.clip(np.rint(np.sqrt(np.clip(np.nan_to_num(acc), 0, None)) * 8), 0, 255).astype(np.uint8)
+        Image.fromarray(a, "L").save(os.path.join(outdir, f"acc_{stamp}.png"), optimize=True)
+        out.append({"t": t, "wind": f"wx_{stamp}.png", "acc": f"acc_{stamp}.png"})
+    log("grids", len(out))
+    return out
+
+
 # ---------------------------------------------------------------- main
 def main():
     outdir = sys.argv[1] if len(sys.argv) > 1 else "_site/data"
@@ -412,9 +513,16 @@ def main():
             log("carry-over failed:", e2)
     frames.sort(key=lambda f: f["t"])
     wide.sort(key=lambda f: f["t"])
+    try:
+        wx = build_grids(outdir, [f["t"] for f in frames])
+    except Exception as e:
+        wx = []
+        errors.append(f"grids: {e}")
+        log("grids failed:", e)
     manifest = {"generated": int(NOW.timestamp()), "bounds": DETAIL["bounds"], "size": [DETAIL["W"], DETAIL["H"]],
                 "wideBounds": WIDE["bounds"], "wideSize": [WIDE["W"], WIDE["H"]],
-                "runs": runs, "errors": errors, "frames": frames, "wide": wide}
+                "runs": runs, "errors": errors, "frames": frames, "wide": wide,
+                "grid": {k: REG[k] for k in ("west", "south", "dx", "nx", "ny")}, "wx": wx}
     with open(os.path.join(outdir, "manifest.json"), "w") as f:
         json.dump(manifest, f, separators=(",", ":"))
     log("wrote", len(frames), "frames;", "errors:", errors or "none")
