@@ -26,7 +26,7 @@ DEVICES = {
 def run(p, name, opts):
     log = {"console_errors": [], "page_errors": [], "failed_requests": [], "steps": []}
     browser = p.chromium.launch()
-    ctx = browser.new_context(geolocation={"latitude": 42.33, "longitude": -83.05}, permissions=["geolocation"], **opts)
+    ctx = browser.new_context(timezone_id="America/New_York", locale="en-US", geolocation={"latitude": 42.33, "longitude": -83.05}, permissions=["geolocation"], **opts)
     page = ctx.new_page()
     page.on("console", lambda m: m.type in ("error", "warning") and log["console_errors"].append(f"{m.type}: {m.text}"[:400]))
     page.on("pageerror", lambda e: log["page_errors"].append(str(e)[:400]))
@@ -60,7 +60,8 @@ def run(p, name, opts):
     click("#qWind"); shot("wind-off", 3)
     click("#qRain"); shot("rain-totals", 8)
     click("#lay"); shot("layers-panel", 2)
-    click("#scrim")
+    page.evaluate("() => document.querySelector('#scrim').click()")
+    page.wait_for_timeout(500)
     click('[data-pf="past"]')
     page.evaluate("() => document.querySelector('#handle').dispatchEvent(new PointerEvent('pointerup'))")
     shot("forecast-sheet", 4)
