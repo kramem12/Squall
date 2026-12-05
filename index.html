@@ -137,18 +137,20 @@ const state = {
 // ---------- map ----------
 const map = L.map('map', { zoomControl: false, attributionControl: true, worldCopyJump: true })
   .setView([state.spot.lat, state.spot.lon], 7);
+// Esri basemaps: free, no API key (CARTO now requires one).
+const esri = (path, opts = {}) => L.tileLayer(`https://server.arcgisonline.com/ArcGIS/rest/services/${path}/MapServer/tile/{z}/{y}/{x}`,
+  { maxZoom: 19, maxNativeZoom: 16, attribution: 'Basemap \u00a9 Esri', ...opts });
 const BASES = {
-  dark: L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { attribution: '© OpenStreetMap © CARTO', subdomains: 'abcd', maxZoom: 19 }),
-  light: L.tileLayer('https://{s}.basemaps.cartocdn.com/voyager/{z}/{x}/{y}{r}.png', { attribution: '© OpenStreetMap © CARTO', subdomains: 'abcd', maxZoom: 19 }),
-  sat: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { attribution: 'Imagery © Esri', maxZoom: 18 }),
+  dark: [esri('Canvas/World_Dark_Gray_Base'), esri('Canvas/World_Dark_Gray_Reference', { pane: 'shadowPane' })],
+  light: [esri('World_Street_Map', { maxNativeZoom: 19 })],
+  sat: [esri('World_Imagery', { maxNativeZoom: 19 }), esri('Reference/World_Boundaries_and_Places', { pane: 'shadowPane' })],
 };
-const LABELS = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_only_labels/{z}/{x}/{y}{r}.png', { subdomains: 'abcd', pane: 'shadowPane', maxZoom: 19 });
-let base;
+let base = [];
 function setBase() {
-  if (base) map.removeLayer(base);
+  base.forEach((l) => map.removeLayer(l));
   base = BASES[state.set.base] || BASES.dark;
-  base.addTo(map).bringToBack();
-  if (state.set.base === 'sat') LABELS.addTo(map); else map.removeLayer(LABELS);
+  base.forEach((l) => l.addTo(map));
+  base[0].bringToBack();
 }
 
 // ---------- radar (NOAA NEXRAD composite via IEM) ----------
