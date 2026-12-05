@@ -41,6 +41,7 @@ jobs:
 
       - name: Add the app files
         run: |
+          du -sh _site/data 2>/dev/null || true
           mkdir -p _site
           cp index.html manifest.json icon.svg apple-touch-icon.png icon-192.png icon-512.png _site/
           touch _site/.nojekyll
@@ -51,5 +52,15 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
-      - id: deploy
+      - id: deploy_first
+        continue-on-error: true   # GitHub Pages sometimes answers "try again later"
         uses: actions/deploy-pages@v4
+      - name: Wait before retrying
+        if: steps.deploy_first.outcome == 'failure'
+        run: sleep 90
+      - id: deploy_retry
+        if: steps.deploy_first.outcome == 'failure'
+        uses: actions/deploy-pages@v4
+      - id: deploy
+        name: Report the site address
+        run: echo "page_url=${{ steps.deploy_first.outputs.page_url || steps.deploy_retry.outputs.page_url }}" >> "$GITHUB_OUTPUT"
