@@ -45,13 +45,14 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
 .rkey .seg{display:flex;flex-direction:column;gap:3px;min-width:0}
 .rkey i{display:block;height:8px;border-radius:4px;box-shadow:0 0 0 1px rgba(0,0,0,.45)}
 .rkey span{display:flex;justify-content:space-between;font-size:10px;line-height:1.1;color:#dbe2ea;text-shadow:0 0 3px #000,0 0 3px #000;white-space:nowrap}
-#legend{position:fixed;left:12px;top:calc(var(--st) + 150px);z-index:500;background:rgba(16,20,28,.85);border-radius:10px;padding:6px 8px;font-size:11px;color:#c9d1dc;display:none;max-width:190px;cursor:pointer}
+#legend{background:rgba(16,20,28,.9);border-radius:12px;padding:7px 9px;font-size:11px;color:#c9d1dc;display:none;width:190px;max-height:calc(100vh - var(--st) - 420px);min-height:0;overflow-y:auto;cursor:pointer;backdrop-filter:blur(8px)}
+#legend.min{width:auto;padding:6px 10px;border-radius:15px}
 #legend b{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
 #legend.min div:not(:first-child){display:none}
 .wind{display:flex;flex-direction:column;align-items:center;text-shadow:0 0 3px #000,0 0 3px #000;pointer-events:none}
 .wind span{font-size:20px;font-weight:900;line-height:1}
 .wind em{font-style:normal;font-size:10px;font-weight:700}
-#quick{position:fixed;right:12px;top:calc(var(--st) + 8px);z-index:500;display:flex;flex-direction:column;gap:8px}
+#quick{position:fixed;right:12px;top:calc(var(--st) + 8px);z-index:500;display:flex;flex-direction:column;align-items:flex-end;gap:8px}
 #quick button{width:44px;height:44px;border-radius:22px;background:rgba(16,20,28,.9);color:#9aa6b5;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(8px)}
 #quick button.on{background:var(--blue);color:#fff}
 #lay,#me{color:#fff!important}
@@ -836,10 +837,24 @@ function legend() {
   if (state.ov.fronts) [['#2f7bff', 'Cold front'], ['#ff3b3b', 'Warm front'], ['#b05cff', 'Occluded front']].forEach((r) => rows.push(r));
   if (state.ov.alerts) [...new Set(alertFeats.filter((f) => state.wcat.includes(wcat(f.properties.event))).map((f) => f.properties.event))].slice(0, 5).forEach((e) => rows.push([acol(e), e]));
   el.style.display = rows.length ? 'block' : 'none';
-  el.innerHTML = '<div style="font-weight:700;color:#fff">Legend ▾</div>' + rows.map(([c, n]) => `<div><b style="background:${c}"></b>${esc(n)}</div>`).join('');
+  el.innerHTML = `<div style="font-weight:700;color:#fff">Legend ${el.classList.contains('min') ? '▸' : '▾'}</div>` + rows.map(([c, n]) => `<div><b style="background:${c}"></b>${esc(n)}</div>`).join('');
 }
-$('#legend').onclick = () => $('#legend').classList.toggle('min');
-if (innerWidth < 600) $('#legend').classList.add('min');
+// The legend lives in the right-hand button column, under the buttons. It folds itself away while a
+// temperature or rain-totals key is open (the map layers stay on), and comes back when the key closes.
+$('#quick').appendChild($('#legend'));
+legend.userMin = innerWidth < 600;
+function legendFold() {
+  const el = $('#legend'), keyOpen = state.ov.temps || state.ov.qpf;
+  el.classList.toggle('min', keyOpen || legend.userMin);
+  const head = el.firstElementChild; if (head) head.textContent = `Legend ${el.classList.contains('min') ? '▸' : '▾'}`;
+}
+$('#legend').onclick = () => {
+  const el = $('#legend');
+  legend.userMin = !el.classList.contains('min') ? true : false;
+  el.classList.toggle('min', legend.userMin);           // a tap always does what you'd expect, even while a key is open
+  el.firstElementChild.textContent = `Legend ${legend.userMin ? '▸' : '▾'}`;
+};
+legendFold();
 
 // ---------- layers panel ----------
 const LYRS = [['radar', 'Radar'], ['sat', 'Satellite (clouds)'], ['none', 'None']];
@@ -883,6 +898,7 @@ function rainKey() {
   return `<div class="u">${m ? 'mm' : 'in'}</div><div class="k" style="--h:${H}px"><div class="bar" style="background:linear-gradient(${stops.join(',')})"></div>${labs}</div>`;
 }
 function quickState() {
+  legendFold();
   $('#qLegT').classList.toggle('open', !!state.ov.temps); if (state.ov.temps) $('#qLegT').innerHTML = tempKey();
   $('#qLegR').classList.toggle('open', !!state.ov.qpf); if (state.ov.qpf) $('#qLegR').innerHTML = rainKey();
   $('#qWind').classList.toggle('on', state.ov.streams || state.ov.arrows);
