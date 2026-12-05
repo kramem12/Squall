@@ -373,9 +373,13 @@ def build_ecmwf(outdir, frames, wide, hrrr_end):
             dbz = np.where(r >= 0.05, 10 * np.log10(200.0 * np.power(r, 1.6)), np.nan)   # Marshall-Palmer Z-R
         ptype = np.zeros(dbz.shape, np.uint8)
         if code is not None:
-            c = nearest(la_c, lo_c, code, G).astype(int)
-            for k, p in EC_PTYPE.items():
-                ptype[c == k] = p
+            # Interpolate "how snowy / how mixed" smoothly, rather than copying the nearest
+            # ECMWF cell, so rain/snow/mix edges are smooth curves instead of 9 km stair-steps.
+            snow = np.isin(code, [k for k, p in EC_PTYPE.items() if p == 1]).astype(np.float32)
+            mix = np.isin(code, [k for k, p in EC_PTYPE.items() if p == 2]).astype(np.float32)
+            sf, mf = bilinear(la_c, lo_c, snow, G), bilinear(la_c, lo_c, mix, G)
+            ptype[(sf >= 0.5) & (sf >= mf)] = 1
+            ptype[(mf >= 0.5) & (mf > sf)] = 2
         return dbz, ptype
 
     for st in sorted(tp):
