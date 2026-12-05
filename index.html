@@ -257,7 +257,8 @@ function setBase() { base.forEach((l) => map.removeLayer(l)); base = BASES[state
 
 // ---------- layer: radar past/future, satellite ----------
 map.createPane('wx').style.zIndex = 350;
-const tile = (name, attribution) => L.tileLayer(`${IEM}${name}/{z}/{x}/{y}.png?_={stamp}`, { pane: 'wx', className: 'fade', opacity: 0, maxNativeZoom: 12, maxZoom: 19, stamp: () => stamp, attribution });
+const tile = (name, attribution) => L.tileLayer(`${IEM}${name}/{z}/{x}/{y}.png?_={stamp}`, { pane: 'wx', className: 'fade', opacity: 0, maxNativeZoom: 12, maxZoom: 19, stamp: () => stamp, attribution })
+  .on('loading', function () { this._ok = false; }).on('load', function () { this._ok = true; });
 let stamp = Date.now();
 const PAST = [50, 45, 40, 35, 30, 25, 20, 15, 10, 5, 0].map((m) => ({ label: m ? `−${m} min` : 'Now', t: -m, layer: tile(`nexrad-n0q-900913${m ? '-m' + String(m).padStart(2, '0') + 'm' : ''}`, 'Radar: NOAA NEXRAD via IEM') }));
 // HRRR future radar every 15 minutes out to 6 hours
@@ -266,24 +267,48 @@ const FUTURE = Array.from({ length: 25 }, (_, i) => i * 15).map((m) => m === 0 ?
 const SAT = [{ label: 'Satellite', t: 0, layer: tile('goes-ir-4km-900913', 'Satellite: NOAA GOES via IEM') }];
 let frames = PAST, frame = PAST.length - 1, playing = true, timer = null;
 const allFrames = [...PAST, ...FUTURE.slice(1), ...SAT];
-const NOWF = [...PAST, ...FUTURE.slice(1)];      // "6 hr": the last 50 minutes of real radar, then 6 hours of HRRR future radar
+// "6 hr": the last 50 minutes of real radar, then the next 6 hours. The future part is our own HRRR frames
+// every 5 minutes (real 15-minute data + estimated frames between), or Iowa State's 15-minute tiles as a fallback.
+const NOWF = [...PAST, ...FUTURE.slice(1)];
 const NOW_I = PAST.length - 1;
 function clock(t) { return new Date(Date.now() + t * 60000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
+// ---- frame display: preload a few frames ahead, fade the new frame in on top of the old one
+// (which stays fully visible underneath, so the radar never dims or flashes), then hide the old one.
+let visible = new Set();
+const layerEl = (l) => l.getContainer ? l.getContainer() : l.getElement ? l.getElement() : null;
+function cut(l) {                         // hide instantly, without the fade
+  const el = layerEl(l); if (el) el.style.transition = 'none';
+  l.setOpacity(0); if (el) { void el.offsetWidth; el.style.transition = ''; }
+}
+function present(layers) {
+  layers.forEach((x) => { x.l.setOpacity(x.op); if (x.l.bringToFront) x.l.bringToFront(); });
+  const now = layers.map((x) => x.l), old = [...visible].filter((l) => !now.includes(l));
+  visible = new Set(now);
+  const ms = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--fade')) || 0;
+  setTimeout(() => old.forEach((l) => { if (!visible.has(l)) cut(l); }), ms + 40);
+}
+function frameReady(i) {
+  const f = frames[i]; if (!f) return true;
+  if (f.layer) return map.hasLayer(f.layer) && f.layer._ok !== false;
+  if (f.built) { const l = fLayers.get(f.url); return !!(l && l._ok); }
+  return true;
+}
 function showFrame() {
-  const n = frames.length, near = new Set(frames === NOWF ? [-1, 0, 1, 2, 3].map((k) => frames[(frame + k + n) % n]) : frames);
+  const n = frames.length, near = new Set([-1, 0, 1, 2, 3, 4].map((k) => frames[(frame + k + n) % n]));
   allFrames.forEach((f) => {
-    const on = frames.includes(f) && near.has(f);
-    if (on && !map.hasLayer(f.layer)) f.layer.addTo(map);
-    if (!on && map.hasLayer(f.layer)) map.removeLayer(f.layer);
-    if (on) f.layer.setOpacity(frames[frame] === f ? state.set.opacity : 0);
+    const on = frames.includes(f) && (near.has(f) || frames === SAT);
+    if (on && !map.hasLayer(f.layer)) { f.layer.setOpacity(0); f.layer.addTo(map); }
+    if (!on && map.hasLayer(f.layer)) { map.removeLayer(f.layer); visible.delete(f.layer); }
   });
   const f = frames[frame];
+  const shownNow = [];
+  if (f && f.layer) shownNow.push({ l: f.layer, op: state.set.opacity });
   const when = (t) => new Date(t * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric', ...(t % 3600 ? { minute: '2-digit' } : {}) }) + (f.interp ? ' · est.' : '');
   $('#ptime').textContent = state.layer === 'sat' ? 'Satellite'
     : innerWidth < 600 ? (f.time != null ? when(f.time) : clock(f.t))   // phones: just the time; the slider shows how far ahead
     : f.time != null ? `${f.label} · ${when(f.time)}`       // 7-day frames carry a real timestamp
     : `${f.label} · ${clock(f.t)}`;
-  showWapi(); showBuilt(); drawModel();
+  showWapi(); shownNow.push(...showBuilt()); present(shownNow); drawModel();
   if (needGrid() && (frames === MODEL || (windGrid && windGrid.built && Math.abs(windGrid.t - Date.now() / 1000) > 5400))) gridFollowsSlider();
   const sc = $('#scrub'); if (sc && +sc.value !== frame) sc.value = frame;
 }
@@ -329,12 +354,14 @@ function setLayer() {
   } else $('#ticks').innerHTML = '';
   $('#play').querySelector('#pi').style.display = frames.length > 1 ? '' : 'none';
   if (playing && frames.length > 1) {
-    const step = week ? 240 : 380;     // 7 days now has a frame every 15 min (hourly after 2 days)
-    document.documentElement.style.setProperty('--fade', `${Math.round(step * 0.9)}ms`);
-    let hold = 0;
+    const step = week ? 240 : 200;     // frames every 5 minutes (6 hr) or 15 minutes (7 days)
+    document.documentElement.style.setProperty('--fade', `${Math.round(step * 0.8)}ms`);
+    let hold = 0, wait = 0;
     timer = setInterval(() => {
-      if (frame === frames.length - 1 && hold++ < 3) return;      // pause on the last frame, then loop
-      hold = 0; frame = (frame + 1) % frames.length; showFrame();
+      if (frame === frames.length - 1 && hold++ < 6) return;      // pause on the last frame, then loop
+      const next = (frame + 1) % frames.length;
+      if (!frameReady(next) && wait++ < 10) return;              // don't show a frame that hasn't loaded yet
+      hold = 0; wait = 0; frame = next; showFrame();
     }, step);
   }
   showFrame();
@@ -449,7 +476,7 @@ async function loadBuilt() {
   try {
     const m = await getJSON(`data/manifest.json?v=${Math.floor(Date.now() / 600000)}`);
     const keep = m.frames.filter((f) => f.t * 1000 >= Date.now() - 40 * 60000);
-    if (keep.length < 6) throw new Error('stale');
+    if (keep.length < 6 && !(m.now && m.now.length)) throw new Error('stale');
     fcast = { ...m, frames: keep }; fcastAt = Date.now();
   } catch { fcast = null; }
   return fcast;
@@ -471,17 +498,39 @@ async function prepareWeek() {
   frame = 0;
 }
 function showBuilt() {
-  // current frame + the next two, each as a sharp map over the lower 48 and a wider North America map underneath
-  const cur = frames === MODEL ? frames[frame] : null, imgs = [];
-  if (frames === MODEL) [-1, 0, 1, 2].forEach((k) => { const f = frames[(frame + k + frames.length) % frames.length]; if (!f || !f.built) return;
+  // current frame, the one before (fading out) and the next three, each as a sharp map over the lower 48
+  // and (7 days) a wider North America map underneath. Returns the current frame's layers.
+  const on = frames === MODEL || frames === NOWF, cur = on ? frames[frame] : null, imgs = [];
+  if (on) [-1, 0, 1, 2, 3].forEach((k) => { const f = frames[(frame + k + frames.length) % frames.length]; if (!f || !f.built) return;
     imgs.push({ url: f.url, bounds: f.bounds, on: f === cur, z: 2, attr: f.src === 'hrrr' ? 'Forecast radar: NOAA HRRR' : 'Forecast precipitation: ECMWF (CC BY 4.0)' });
     if (f.wide) imgs.push({ url: f.wide.url, bounds: f.wide.bounds, on: f === cur, z: 1, attr: 'Forecast precipitation: ECMWF (CC BY 4.0)' }); });
-  fLayers.forEach((l, url) => { if (!imgs.some((i) => i.url === url)) { map.removeLayer(l); fLayers.delete(url); } });   // keep memory small on phones
-  const shown = new Set(imgs.filter((i) => i.on).map((i) => i.url));
+  fLayers.forEach((l, url) => { if (!imgs.some((i) => i.url === url)) { map.removeLayer(l); fLayers.delete(url); visible.delete(l); } });   // keep memory small on phones
   imgs.forEach((i) => {
-    if (!fLayers.has(i.url)) fLayers.set(i.url, L.imageOverlay(i.url, i.bounds, { pane: 'wx', className: 'fade', opacity: 0, interactive: false, zIndex: i.z, attribution: i.attr }).addTo(map));
-    fLayers.get(i.url).setOpacity(shown.has(i.url) ? Math.min(1, state.set.opacity + 0.25) : 0);
+    if (!fLayers.has(i.url)) {
+      const l = L.imageOverlay(i.url, i.bounds, { pane: 'wx', className: 'fade', opacity: 0, interactive: false, zIndex: i.z, attribution: i.attr });
+      l.on('load', () => { l._ok = true; }); fLayers.set(i.url, l.addTo(map));
+    }
   });
+  const op = Math.min(1, state.set.opacity + 0.25);
+  return imgs.filter((i) => i.on).sort((a, b) => a.z - b.z).map((i) => ({ l: fLayers.get(i.url), op }));
+}
+// the 6 hr view's future part: our own 5-minute frames when they're fresh, else Iowa State's tiles
+function setNowFrames(m) {
+  const fut = (m && m.now || []).filter((f) => f.t > Date.now() / 1000 + 60);
+  const before = NOWF.length;
+  NOWF.splice(PAST.length);
+  if (fut.length >= 12) {
+    const bounds = L.latLngBounds(m.bounds), v = m.nowGenerated || m.generated;
+    fut.forEach((f) => { const mins = Math.round((f.t * 1000 - Date.now()) / 60000);
+      NOWF.push({ built: true, fut: true, time: f.t, interp: !!f.interp, src: 'hrrr', url: `data/${f.file}?v=${v}`, bounds,
+        label: mins < 60 ? `+${mins} min` : `+${Math.floor(mins / 60)} h ${mins % 60} m` }); });
+    NOWF[NOWF.length - 1].label = `+${Math.round((fut[fut.length - 1].t * 1000 - Date.now()) / 3600000)} hr`;
+  } else NOWF.push(...FUTURE.slice(1));
+  return NOWF.length !== before || fut.length >= 12;
+}
+async function refreshNow() {
+  const m = await loadBuilt();
+  if (setNowFrames(m) && frames === NOWF) { if (frame >= NOWF.length) frame = NOW_I; setLayer(); }
 }
 function builtNote(f) {
   const run = (k) => fcast?.runs?.[k] ? new Date(fcast.runs[k]).toISOString().slice(11, 13) + 'Z' : '';
@@ -1150,6 +1199,7 @@ loadTracks(); loadFronts(); loadAlerts(); loadQuakes(); loadQpf();
 choose(state.spot.lat, state.spot.lon, state.spot.name);
 locate(true);
 setTimeout(() => loadWindGrid(true), 400);
+refreshNow(); setInterval(refreshNow, 10 * 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { stamp = Date.now(); allFrames.forEach((f) => map.hasLayer(f.layer) && f.layer.redraw()); loadForecast(); } });
 }
 </script>

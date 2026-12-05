@@ -136,14 +136,14 @@ WANT = {"REFC": ":REFC:entire atmosphere:", "CSNOW": ":CSNOW:surface:", "CFRZR":
         "APCP": ":APCP:surface:0-"}   # precipitation accumulated since the run started
 
 
-def hrrr_fetch(run, fxx, folder):
+def hrrr_fetch(run, fxx, folder, want=None):
     """Download only the 4 GRIB messages we need, using the .idx byte offsets."""
     lines = SESSION.get(hrrr_url(run, fxx, idx=True), timeout=30).text.strip().splitlines()
     starts = [int(l.split(":")[1]) for l in lines]
     path = os.path.join(folder, f"hrrr_{fxx:02d}.grib2")
     got = []
     with open(path, "wb") as f:
-        for key, pat in WANT.items():
+        for key, pat in (want or WANT).items():
             for i, l in enumerate(lines):
                 if pat in l and " ave" not in l and (key == "APCP") == ("acc" in l):
                     end = starts[i + 1] - 1 if i + 1 < len(lines) else ""
@@ -492,11 +492,29 @@ def carry_over(outdir, frames, wide, hrrr_end):
 
 
 # ---------------------------------------------------------------- in-between frames
-def build_tweens(outdir, frames):
-    """Fill gaps between sharp frames by estimating how the precipitation moves (optical flow) and
-    shifting both neighbours part-way along that motion. Every 15 minutes up to 48 h, hourly after that.
-    These frames are marked "interp": the app labels them as estimates."""
+def tweens(qa, pa, qb, pb, n):
+    """Yield (fraction, dBZ, ptype) for n frames between two sharp frames, by estimating how the
+    precipitation moves (optical flow) and shifting both neighbours part-way along that motion."""
     import cv2
+    small = lambda q: cv2.resize(q, (q.shape[1] // 2, q.shape[0] // 2), interpolation=cv2.INTER_AREA)
+    flow = cv2.calcOpticalFlowFarneback(small(qa), small(qb), None, 0.5, 4, 21, 3, 7, 1.5, 0)
+    flow = cv2.resize(flow, (qa.shape[1], qa.shape[0]), interpolation=cv2.INTER_LINEAR) * 2.0
+    gy, gx = np.mgrid[0:qa.shape[0], 0:qa.shape[1]].astype(np.float32)
+    fa, fb = qa.astype(np.float32), qb.astype(np.float32)
+    for k in range(1, n + 1):
+        w = k / (n + 1)
+        ax, ay = gx - w * flow[..., 0], gy - w * flow[..., 1]                   # where this pixel was in frame a
+        bx, by = gx + (1 - w) * flow[..., 0], gy + (1 - w) * flow[..., 1]       # where it will be in frame b
+        va = cv2.remap(fa, ax, ay, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        vb = cv2.remap(fb, bx, by, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        q = (1 - w) * va + w * vb
+        src_p, sx, sy = (pa, ax, ay) if w < 0.5 else (pb, bx, by)
+        yield w, np.where(q >= 1, q / 2 - 10, np.nan), cv2.remap(src_p, sx, sy, cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+
+
+def build_tweens(outdir, frames):
+    """Fill gaps in the 7-day frames: every 15 minutes up to 48 h, hourly after that.
+    These frames are marked "interp": the app labels them as estimates."""
     ts = sorted(SHARP)
     made = 0
     for a, b in zip(ts, ts[1:]):
@@ -507,27 +525,107 @@ def build_tweens(outdir, frames):
             continue
         qa, pa, _ = SHARP[a]
         qb, pb, src = SHARP[b]
-        small = lambda q: cv2.resize(q, (q.shape[1] // 2, q.shape[0] // 2), interpolation=cv2.INTER_AREA)
-        flow = cv2.calcOpticalFlowFarneback(small(qa), small(qb), None, 0.5, 4, 21, 3, 7, 1.5, 0)
-        flow = cv2.resize(flow, (qa.shape[1], qa.shape[0]), interpolation=cv2.INTER_LINEAR) * 2.0
-        gy, gx = np.mgrid[0:qa.shape[0], 0:qa.shape[1]].astype(np.float32)
-        fa, fb = qa.astype(np.float32), qb.astype(np.float32)
-        for k in range(1, n + 1):
-            w = k / (n + 1)
-            ax, ay = gx - w * flow[..., 0], gy - w * flow[..., 1]                   # where this pixel was in frame a
-            bx, by = gx + (1 - w) * flow[..., 0], gy + (1 - w) * flow[..., 1]       # where it will be in frame b
-            va = cv2.remap(fa, ax, ay, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
-            vb = cv2.remap(fb, bx, by, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
-            q = (1 - w) * va + w * vb
-            dbz = np.where(q >= 1, q / 2 - 10, np.nan)
-            src_p, sx, sy = (pa, ax, ay) if w < 0.5 else (pb, bx, by)
-            ptype = cv2.remap(src_p, sx, sy, cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        for w, dbz, ptype in tweens(qa, pa, qb, pb, n):
             t = a + int(round(w * gap))
             name = f"{src}_{dt.datetime.fromtimestamp(t, UTC):%Y%m%d%H%M}_est.png"
             save_png(colourize(dbz, ptype), os.path.join(outdir, name))
             frames.append({"t": t, "src": src, "file": name, "interp": True})
             made += 1
     log("in-between frames", made)
+
+
+# ---------------------------------------------------------------- 6-hour view (every 5 minutes)
+def build_nowcast(outdir):
+    """Frames for the app's 6-hour view from the newest hourly HRRR run: its real 15-minute
+    reflectivity, plus two motion-estimated frames between each pair, so there is a frame every
+    5 minutes from now to 6 hours ahead. Runs every hour (see .github/workflows/nowcast.yml)."""
+    import re
+    import pygrib
+    from scipy.spatial import cKDTree
+    base = NOW.replace(minute=0, second=0, microsecond=0)
+    run = None
+    for k in range(0, 5):
+        cand = base - dt.timedelta(hours=k)
+        sub = hrrr_url(cand, 8).replace("wrfsfcf", "wrfsubhf")
+        if SESSION.head(sub + ".idx", timeout=20).status_code == 200:
+            run = cand
+            break
+    if run is None:
+        raise RuntimeError("no recent HRRR run with sub-hourly data")
+    log("nowcast HRRR run", run.isoformat())
+    tmp = tempfile.mkdtemp()
+    # precipitation type from the hourly files, and the HRRR grid
+    want = {"REFC": WANT["REFC"], "CSNOW": WANT["CSNOW"], "CFRZR": WANT["CFRZR"], "CICEP": WANT["CICEP"]}
+    end_h = int((NOW - run).total_seconds() // 3600) + 7
+    with cf.ThreadPoolExecutor(8) as ex:
+        hourly = dict(zip(range(0, end_h + 1), ex.map(lambda f: hrrr_fetch(run, f, tmp, want), range(0, end_h + 1))))
+    ptypes, nn, inside = {}, None, None
+    for fxx, (path, keys) in hourly.items():
+        fields = dict(zip(keys, pygrib.open(path)))
+        if nn is None:
+            lat, lon = fields["REFC"].latlons()
+            tree = cKDTree(unit_xyz(lat.ravel(), lon.ravel()))
+            dist, nn = tree.query(unit_xyz(DETAIL["lat"].ravel(), DETAIL["lon"].ravel()), k=1, workers=-1)
+            inside = dist < 4.0 / 6371.0
+        pt = np.zeros((DETAIL["H"], DETAIL["W"]), np.uint8)
+        for name, code in (("CSNOW", 1), ("CFRZR", 2), ("CICEP", 2)):
+            if name in fields:
+                pt[np.ma.filled(fields[name].values, 0).ravel()[nn].reshape(pt.shape) >= 0.5] = code
+        ptypes[int((run + dt.timedelta(hours=fxx)).timestamp())] = pt
+    # real 15-minute reflectivity
+    t_lo, t_hi = NOW.timestamp() - 900, NOW.timestamp() + 6 * 3600 + 900
+    jobs = []
+    for fxx in range(1, end_h + 1):
+        url = hrrr_url(run, fxx).replace("wrfsfcf", "wrfsubhf")
+        lines = SESSION.get(url + ".idx", timeout=30).text.strip().splitlines()
+        starts = [int(l.split(":")[1]) for l in lines]
+        for i, l in enumerate(lines):
+            if ":REFC:entire atmosphere:" not in l:
+                continue
+            m = re.search(r":(\d+) min fcst", l)
+            h = re.search(r":(\d+) hour fcst", l)
+            mins = int(m.group(1)) if m else int(h.group(1)) * 60 if h else None
+            if mins is None:
+                continue
+            t = int((run + dt.timedelta(minutes=mins)).timestamp())
+            if t_lo <= t <= t_hi:
+                jobs.append((t, url, starts[i], starts[i + 1] - 1 if i + 1 < len(lines) else ""))
+
+    def fetch(job):
+        t, url, a, b = job
+        r = SESSION.get(url, headers={"Range": f"bytes={a}-{b}"}, timeout=60)
+        r.raise_for_status()
+        path = os.path.join(tmp, f"n_{t}.grib2")
+        with open(path, "wb") as f:
+            f.write(r.content)
+        g = next(iter(pygrib.open(path)))
+        vals = np.ma.filled(g.values, np.nan).ravel()
+        return t, np.where(inside, vals[nn], np.nan).reshape(DETAIL["H"], DETAIL["W"])
+    with cf.ThreadPoolExecutor(8) as ex:
+        real = dict(ex.map(fetch, jobs))
+    if len(real) < 4:
+        raise RuntimeError("too little sub-hourly data")
+    near_pt = lambda t: ptypes[min(ptypes, key=lambda k: abs(k - t))]
+    out, ts = [], sorted(real)
+    q = {}
+    for t in ts:
+        dbz, pt = real[t], near_pt(t)
+        name = f"now_{dt.datetime.fromtimestamp(t, UTC):%Y%m%d%H%M}.png"
+        save_png(colourize(dbz, pt), os.path.join(outdir, name))
+        out.append({"t": t, "file": name})
+        q[t] = (np.where(np.isfinite(dbz), np.clip(np.rint((dbz + 10) * 2), 1, 255), 0).astype(np.uint8), pt)
+    for a, b in zip(ts, ts[1:]):
+        n = int(round((b - a) / 300)) - 1                       # fill to every 5 minutes
+        if n < 1 or b - a > 1800:
+            continue
+        for w, dbz, pt in tweens(q[a][0], q[a][1], q[b][0], q[b][1], n):
+            t = a + int(round(w * (b - a)))
+            name = f"now_{dt.datetime.fromtimestamp(t, UTC):%Y%m%d%H%M}_est.png"
+            save_png(colourize(dbz, pt), os.path.join(outdir, name))
+            out.append({"t": t, "file": name, "interp": True})
+    out.sort(key=lambda f: f["t"])
+    log("nowcast frames", len(out), "real", len(real))
+    return run, out
 
 
 # ---------------------------------------------------------------- wind / temperature / totals grids
@@ -593,7 +691,20 @@ def build_grids(outdir, times):
 
 
 # ---------------------------------------------------------------- main
+def nowcast_only(outdir):
+    path = os.path.join(outdir, "manifest.json")
+    manifest = json.load(open(path))
+    run, frames = build_nowcast(outdir)
+    manifest["now"] = frames
+    manifest.setdefault("runs", {})["now"] = run.isoformat()
+    manifest["nowGenerated"] = int(NOW.timestamp())
+    with open(path, "w") as f:
+        json.dump(manifest, f, separators=(",", ":"))
+
+
 def main():
+    if len(sys.argv) > 2 and sys.argv[2] == "--nowcast":
+        return nowcast_only(sys.argv[1])
     outdir = sys.argv[1] if len(sys.argv) > 1 else "_site/data"
     os.makedirs(outdir, exist_ok=True)
     frames, wide, runs, errors = [], [], {}, []
@@ -615,6 +726,13 @@ def main():
         except Exception as e2:
             log("carry-over failed:", e2)
     try:
+        now_run, now_frames = build_nowcast(outdir)
+        runs["now"] = now_run.isoformat()
+    except Exception as e:
+        now_frames = []
+        errors.append(f"6-hour view: {e}")
+        log("nowcast failed:", e)
+    try:
         build_tweens(outdir, frames)
     except Exception as e:
         errors.append(f"in-between frames: {e}")
@@ -630,7 +748,7 @@ def main():
     manifest = {"generated": int(NOW.timestamp()), "bounds": DETAIL["bounds"], "size": [DETAIL["W"], DETAIL["H"]],
                 "wideBounds": WIDE["bounds"], "wideSize": [WIDE["W"], WIDE["H"]],
                 "runs": runs, "errors": errors, "frames": frames, "wide": wide,
-                "grid": {k: REG[k] for k in ("west", "south", "dx", "nx", "ny")}, "wx": wx}
+                "grid": {k: REG[k] for k in ("west", "south", "dx", "nx", "ny")}, "wx": wx, "now": now_frames}
     with open(os.path.join(outdir, "manifest.json"), "w") as f:
         json.dump(manifest, f, separators=(",", ":"))
     log("wrote", len(frames), "frames;", "errors:", errors or "none")

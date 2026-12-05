@@ -1,0 +1,59 @@
+name: Update 6-hour radar
+
+# Every hour: rebuild only the 6-hour view (newest HRRR run, a frame every 5 minutes) and
+# republish the site with the other maps copied from the last full build.
+on:
+  schedule:
+    - cron: "41 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  nowcast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: scripts/requirements.txt
+      - name: Install
+        run: pip install -r scripts/requirements.txt
+      - name: Copy the published maps
+        run: python scripts/reuse_maps.py https://kramem12.github.io/Squall/ _site/data
+      - name: Build the 6-hour frames
+        continue-on-error: true     # if HRRR is late, the previous 6-hour frames stay up
+        run: python scripts/build_forecast.py _site/data --nowcast
+      - name: Add the app files
+        run: |
+          cp index.html manifest.json icon.svg apple-touch-icon.png icon-192.png icon-512.png _site/
+          touch _site/.nojekyll
+          du -sh _site
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy_first
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+      - name: Wait before retrying
+        if: steps.deploy_first.outcome == 'failure'
+        run: sleep 90
+      - id: deploy_retry
+        if: steps.deploy_first.outcome == 'failure'
+        uses: actions/deploy-pages@v4
+      - id: deploy
+        run: echo "page_url=${{ steps.deploy_first.outputs.page_url || steps.deploy_retry.outputs.page_url }}" >> "$GITHUB_OUTPUT"

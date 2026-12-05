@@ -21,6 +21,7 @@ r.raise_for_status()
 manifest = r.json()
 files = [f["file"] for f in manifest.get("frames", [])] + [w["file"] for w in manifest.get("wide", [])]
 files += [x for w in manifest.get("wx", []) for x in (w["wind"], w["acc"])]
+files += [n["file"] for n in manifest.get("now", [])]      # kept as a fallback if the hourly 6-hour update fails
 if len(files) < 10:
     sys.exit("published site has too few maps to reuse")
 
