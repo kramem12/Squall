@@ -19,7 +19,6 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;overflow:hidden;overscroll-behavior:none}
 #map{position:fixed;inset:0;background:#0b0e14}
-#streams{position:absolute;inset:0;z-index:450;pointer-events:none}
 .leaflet-control-attribution{font-size:9px;background:rgba(0,0,0,.45)!important;color:#ccc}
 .leaflet-control-attribution a{color:#ddd}
 .leaflet-popup-content-wrapper,.leaflet-popup-tip{background:#141a24;color:#fff}
@@ -31,7 +30,7 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
 .pill{padding:0 14px;font-weight:600;gap:8px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .btn{width:44px;font-size:19px}
 #pf{display:flex;background:rgba(16,20,28,.9);border-radius:22px;height:44px;padding:4px}
-#pf button{padding:0 12px;border-radius:18px;font-size:14px;font-weight:600;color:var(--mute)}
+#pf button{padding:0 11px;border-radius:18px;font-size:14px;font-weight:600;color:var(--mute)}
 #pf button.on{background:var(--blue);color:#fff}
 #ticks{position:fixed;top:calc(var(--st) + 58px);left:12px;right:12px;max-width:520px;display:flex;align-items:center;gap:8px;z-index:500;background:rgba(16,20,28,.85);border-radius:22px;padding:0 14px;height:44px;backdrop-filter:blur(8px)}
 #ticks span{font-size:11px;color:var(--mute);white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -40,7 +39,7 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
 #scrub::-moz-range-track{height:6px;border-radius:3px;background:var(--trk)}
 #scrub::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;border-radius:12px;background:#fff;margin-top:-9px;box-shadow:0 1px 4px rgba(0,0,0,.6)}
 #scrub::-moz-range-thumb{width:24px;height:24px;border:0;border-radius:12px;background:#fff}
-#model{position:fixed;top:calc(var(--st) + 106px);left:14px;z-index:500;font-size:11px;color:#ffd23f;display:none;text-shadow:0 0 3px #000}
+#model{position:fixed;top:calc(var(--st) + 106px);left:14px;right:14px;max-width:520px;z-index:500;font-size:11px;color:#ffd23f;display:none;text-shadow:0 0 3px #000,0 0 3px #000}
 #legend{position:fixed;right:12px;top:calc(var(--st) + 110px);z-index:500;background:rgba(16,20,28,.85);border-radius:10px;padding:6px 8px;font-size:11px;color:#c9d1dc;display:none;max-width:190px;cursor:pointer}
 #legend b{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
 #legend.min div:not(:first-child){display:none}
@@ -108,13 +107,13 @@ input[type=range]{width:140px;accent-color:var(--blue)}
 
 <div id="top">
   <button class="pill" id="play" aria-label="Play or pause"><span id="pi">❚❚</span><span id="ptime">Now</span></button>
-  <div id="pf"><button data-pf="past" class="on">Past</button><button data-pf="future">Future</button></div>
+  <div id="pf"><button data-pf="past" class="on">Past</button><button data-pf="future">Future</button><button data-pf="week">7 days</button></div>
   <div style="flex:1"></div>
   <button class="btn" id="me" aria-label="My location">◎</button>
   <button class="btn" id="lay" aria-label="Layers and overlays">☰</button>
 </div>
 <div id="ticks"></div>
-<div id="model">Future radar is the HRRR model forecast</div>
+<div id="model"></div>
 <div id="legend" title="Tap to collapse"></div>
 <div id="toast"></div>
 
@@ -201,23 +200,28 @@ function clock(t) { return new Date(Date.now() + t * 60000).toLocaleTimeString([
 function showFrame() {
   allFrames.forEach((f) => f.layer.setOpacity(frames.includes(f) && frames[frame] === f ? state.set.opacity : 0));
   const f = frames[frame];
-  $('#ptime').textContent = state.layer === 'sat' ? 'Satellite' : `${f.label} · ${clock(f.t)}`;
+  $('#ptime').textContent = state.layer === 'sat' ? 'Satellite' : f.model
+    ? new Date(f.time * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric' }) + (f.label === 'Now' ? ' · Now' : '')
+    : `${f.label} · ${clock(f.t)}`;
+  drawModel();
   const sc = $('#scrub'); if (sc && +sc.value !== frame) sc.value = frame;
 }
 function setLayer() {
   allFrames.forEach((f) => map.removeLayer(f.layer));
   clearInterval(timer);
-  const radar = state.layer === 'radar';
-  frames = state.layer === 'sat' ? SAT : radar ? (state.mode === 'future' ? FUTURE : PAST) : [];
+  const radar = state.layer === 'radar', week = radar && state.mode === 'week';
+  if (week && !MODEL.length) { frames = []; drawModel(); $('#ptime').textContent = 'Loading 7 days…'; loadModel(true).then(() => MODEL.length && setLayer()); return; }
+  frames = state.layer === 'sat' ? SAT : radar ? (state.mode === 'future' ? FUTURE : week ? MODEL : PAST) : [];
   $('#pf').style.display = radar ? 'flex' : 'none';
   $('#play').style.visibility = frames.length ? 'visible' : 'hidden';
   $('#ticks').style.display = frames.length > 1 ? 'flex' : 'none';
-  $('#model').style.display = radar && state.mode === 'future' ? 'block' : 'none';
-  if (!frames.length) return;
-  frames.forEach((f) => f.layer.addTo(map));
-  if (frame >= frames.length) frame = state.mode === 'future' ? 0 : frames.length - 1;
+  $('#model').style.display = radar && state.mode !== 'past' ? 'block' : 'none';
+  $('#model').textContent = week ? 'Forecast model precipitation, not real radar: rain green → red, snow blue. Less certain each day out.' : 'Future radar is the HRRR model forecast';
+  if (!frames.length) { drawModel(); return; }
+  frames.forEach((f) => f.layer && f.layer.addTo(map));
+  if (frame >= frames.length) frame = state.mode === 'past' ? frames.length - 1 : 0;
   if (frames.length > 1) {
-    const fut = state.mode === 'future', grad = fut ? 'linear-gradient(90deg,#fff,#ffd23f)' : 'linear-gradient(90deg,rgba(255,255,255,.35),#fff)';
+    const fut = state.mode !== 'past', grad = fut ? 'linear-gradient(90deg,#fff,#ffd23f)' : 'linear-gradient(90deg,rgba(255,255,255,.35),#fff)';
     $('#ticks').innerHTML = `<span>${frames[0].label}</span><input type="range" id="scrub" min="0" max="${frames.length - 1}" step="1" value="${frame}" aria-label="Scroll through radar frames" style="--trk:${grad}"><span>${frames[frames.length - 1].label}</span>`;
     const sc = $('#scrub');
     const pause = () => { if (playing) { playing = false; clearInterval(timer); $('#pi').textContent = '▶'; } };
@@ -226,12 +230,12 @@ function setLayer() {
     ['pointerdown', 'touchstart', 'mousedown', 'dblclick', 'wheel'].forEach((ev) => sc.addEventListener(ev, (e) => e.stopPropagation(), { passive: true }));
   } else $('#ticks').innerHTML = '';
   $('#play').querySelector('#pi').style.display = frames.length > 1 ? '' : 'none';
-  if (playing && frames.length > 1) timer = setInterval(() => { frame = (frame + 1) % frames.length; showFrame(); }, 750);
+  if (playing && frames.length > 1) timer = setInterval(() => { frame = (frame + 1) % frames.length; showFrame(); }, week ? 320 : 750);
   showFrame();
 }
 document.querySelectorAll('[data-pf]').forEach((b) => b.onclick = () => {
   state.mode = b.dataset.pf; document.querySelectorAll('[data-pf]').forEach((x) => x.classList.toggle('on', x === b));
-  frame = state.mode === 'future' ? 0 : PAST.length - 1; setLayer();
+  frame = state.mode === 'past' ? PAST.length - 1 : 0; setLayer();
 });
 document.addEventListener('keydown', (e) => {
   if (frames.length < 2 || /INPUT|TEXTAREA/.test(e.target.tagName) && e.target.id !== 'scrub') return;
@@ -241,6 +245,66 @@ document.addEventListener('keydown', (e) => {
 });
 $('#play').onclick = () => { playing = !playing; $('#pi').textContent = playing ? '❚❚' : '▶'; setLayer(); };
 setInterval(() => { stamp = Date.now(); allFrames.forEach((f) => map.hasLayer(f.layer) && f.layer.redraw()); }, 5 * 60 * 1000);
+
+// ---------- 7-day precipitation from the forecast model (Open-Meteo grid, drawn like radar) ----------
+function paneCanvas(name, z) {
+  const pane = map.createPane(name); pane.style.zIndex = z; pane.style.pointerEvents = 'none';
+  const c = document.createElement('canvas'); c.style.position = 'absolute'; pane.appendChild(c); return c;
+}
+function fitCanvas(c, cx) {
+  const s = map.getSize(), dpr = Math.min(2, devicePixelRatio || 1);
+  c.width = s.x * dpr; c.height = s.y * dpr; c.style.width = s.x + 'px'; c.style.height = s.y + 'px';
+  L.DomUtil.setPosition(c, map.containerPointToLayerPoint([0, 0])); cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+const mcv = paneCanvas('modelPane', 355), mctx = mcv.getContext('2d'), mimg = document.createElement('canvas'), miCtx = mimg.getContext('2d');
+let model = null, modelReq = 0, MODEL = [];
+const GN = 11;
+async function loadModel(force) {
+  const b = map.getBounds(), z = map.getZoom();
+  if (!force && model && model.bounds.contains(b) && Math.abs(model.zoom - z) < 2) return;
+  const id = ++modelReq, pb = b.pad(0.35), lats = [], lons = [];
+  for (let i = 0; i < GN; i++) { lats.push(pb.getSouth() + (pb.getNorth() - pb.getSouth()) * i / (GN - 1)); lons.push(pb.getWest() + (pb.getEast() - pb.getWest()) * i / (GN - 1)); }
+  const pts = []; lats.forEach((la) => lons.forEach((lo) => pts.push([la, lo])));
+  try {
+    const d = await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${pts.map((p) => p[0].toFixed(2))}&longitude=${pts.map((p) => (((p[1] + 540) % 360) - 180).toFixed(2))}&hourly=precipitation,snowfall&forecast_days=7&timeformat=unixtime`);
+    if (id !== modelReq) return;
+    const list = Array.isArray(d) ? d : [d], times = list[0].hourly.time;
+    const start = Math.max(0, times.findIndex((t) => t * 1000 >= Date.now() - 30 * 60000));
+    model = { bounds: pb, zoom: z, lats, lons, pr: list.map((x) => x.hourly.precipitation), sn: list.map((x) => x.hourly.snowfall) };
+    const keep = MODEL.length && frames === MODEL ? MODEL[frame]?.time : null;
+    const next = times.slice(start).map((t, j) => ({ model: true, time: t, idx: start + j,
+      label: j === 0 ? 'Now' : j < 48 ? `+${j} h` : `+${(j / 24).toFixed(j % 24 ? 1 : 0)} d` }));
+    next[next.length - 1].label = `+${Math.round(next.length / 24)} days`;
+    MODEL.splice(0, MODEL.length, ...next);
+    if (keep != null) frame = Math.max(0, MODEL.findIndex((f) => f.time === keep));
+    if (frames === MODEL && $('#scrub') && +$('#scrub').max !== MODEL.length - 1) setLayer(); else drawModel();
+  } catch { toast('7-day forecast unavailable right now'); }
+}
+function precipColor(mm, snow) {
+  if (!(mm >= 0.1)) return [0, 0, 0, 0];
+  if (snow) return mm < 0.5 ? [170, 220, 255, 140] : mm < 2 ? [90, 150, 255, 180] : [60, 90, 230, 210];
+  return mm < 0.5 ? [90, 230, 140, 120] : mm < 2 ? [30, 190, 60, 175] : mm < 5 ? [255, 215, 60, 195] : mm < 10 ? [255, 140, 26, 205] : [255, 50, 50, 215];
+}
+function drawModel() {
+  fitCanvas(mcv, mctx); mctx.clearRect(0, 0, mcv.width, mcv.height);
+  const f = frames[frame];
+  if (!f || !f.model || !model) return;
+  mimg.width = GN; mimg.height = GN;
+  const im = miCtx.createImageData(GN, GN);
+  for (let r = 0; r < GN; r++) for (let c = 0; c < GN; c++) {
+    const i = r * GN + c, o = ((GN - 1 - r) * GN + c) * 4;
+    const col = precipColor(model.pr[i][f.idx], (model.sn[i][f.idx] || 0) > 0);
+    im.data[o] = col[0]; im.data[o + 1] = col[1]; im.data[o + 2] = col[2]; im.data[o + 3] = col[3];
+  }
+  miCtx.putImageData(im, 0, 0);
+  const nw = map.latLngToContainerPoint([model.lats[GN - 1], model.lons[0]]), se = map.latLngToContainerPoint([model.lats[0], model.lons[GN - 1]]);
+  const cw = (se.x - nw.x) / (GN - 1), ch = (se.y - nw.y) / (GN - 1);
+  mctx.imageSmoothingEnabled = true; mctx.imageSmoothingQuality = 'high'; mctx.globalAlpha = Math.min(1, state.set.opacity + 0.15);
+  mctx.drawImage(mimg, nw.x - cw / 2, nw.y - ch / 2, cw * GN, ch * GN);
+}
+map.on('zoomstart', () => mctx.clearRect(0, 0, mcv.width, mcv.height));
+map.on('moveend', () => { if (frames === MODEL && MODEL.length) { drawModel(); loadModel(false); } });
+setInterval(() => { if (frames === MODEL) loadModel(true); }, 30 * 60000);
 
 // ---------- wind grid (shared by windstreams and arrows) ----------
 let windGrid = null, windReq = 0;
@@ -290,10 +354,10 @@ function drawArrows() {
 }
 
 // animated windstreams (particles on a canvas)
-const cvs = document.createElement('canvas'); cvs.id = 'streams'; map.getContainer().appendChild(cvs);
+const cvs = paneCanvas('streamPane', 450);
 const ctx = cvs.getContext('2d');
 let parts = [], raf = 0, moving = false;
-function sizeCanvas() { const s = map.getSize(), dpr = Math.min(2, devicePixelRatio || 1); cvs.width = s.x * dpr; cvs.height = s.y * dpr; cvs.style.width = s.x + 'px'; cvs.style.height = s.y + 'px'; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); }
+function sizeCanvas() { fitCanvas(cvs, ctx); }
 function seed(p) { const s = map.getSize(); p.x = Math.random() * s.x; p.y = Math.random() * s.y; p.age = Math.random() * 60 | 0; return p; }
 function startStreams() {
   cancelAnimationFrame(raf); sizeCanvas(); ctx.clearRect(0, 0, cvs.width, cvs.height);
