@@ -210,31 +210,35 @@ def build_ecmwf(outdir, frames, after):
     import pygrib
     from ecmwf.opendata import Client
 
-    last_err = None
-    for source, resol in (("aws", "0p1"), ("ecmwf", "0p1"), ("aws", "0p25"), ("ecmwf", "0p25")):
-        try:
-            client = Client(source=source, model="ifs", resol=resol)
-            run = client.latest(type="fc", stream="oper", step=144, param="tp")
-            run = run.replace(tzinfo=UTC)
-            steps = [s for s in list(range(0, 145, 3)) + list(range(150, 241, 6))]
-            need = [s for s in steps if after < run + dt.timedelta(hours=s) <= NOW + dt.timedelta(hours=HORIZON_H + 3)]
-            if not need:
-                return run
-            prev = steps[max(0, steps.index(need[0]) - 1)]
-            get = sorted(set(need + [prev]))
-            path = os.path.join(tempfile.mkdtemp(), "ec.grib2")
-            params = ["tp", "ptype"]
+    # Only the 00 and 12 UTC runs reach 7 days, so try the newest of those first.
+    base = NOW.replace(minute=0, second=0, microsecond=0)
+    base -= dt.timedelta(hours=base.hour % 12)
+    runs = [base - dt.timedelta(hours=12 * k) for k in range(4)]
+    steps = list(range(0, 145, 3)) + list(range(150, 241, 6))
+    last_err, path = None, None
+    for run in runs:
+        need = [s for s in steps if after < run + dt.timedelta(hours=s) <= NOW + dt.timedelta(hours=HORIZON_H + 3)]
+        if not need:
+            continue
+        prev = steps[max(0, steps.index(need[0]) - 1)]
+        get = sorted(set(need + [prev]))
+        for source, resol in (("aws", "0p1"), ("ecmwf", "0p1"), ("aws", "0p25"), ("ecmwf", "0p25"), ("azure", "0p25")):
+            target = os.path.join(tempfile.mkdtemp(), "ec.grib2")
             try:
-                client.retrieve(date=f"{run:%Y%m%d}", time=run.hour, type="fc", stream="oper", step=get, param=params, target=path)
-            except Exception:
-                params = ["tp"]
-                client.retrieve(date=f"{run:%Y%m%d}", time=run.hour, type="fc", stream="oper", step=get, param=params, target=path)
-            log("ECMWF run", run.isoformat(), source, resol, "steps", len(get))
+                client = Client(source=source, model="ifs", resol=resol)
+                try:
+                    client.retrieve(date=int(f"{run:%Y%m%d}"), time=run.hour, type="fc", stream="oper", step=get, param=["tp", "ptype"], target=target)
+                except Exception:
+                    client.retrieve(date=int(f"{run:%Y%m%d}"), time=run.hour, type="fc", stream="oper", step=get, param=["tp"], target=target)
+                path = target
+                log("ECMWF run", run.isoformat(), source, resol, "steps", len(get))
+                break
+            except Exception as e:  # not published yet on this mirror / resolution
+                last_err = e
+                log("ECMWF", run.isoformat(), source, resol, "failed:", str(e)[:160])
+        if path:
             break
-        except Exception as e:  # try the next mirror / resolution
-            last_err = e
-            log("ECMWF", source, resol, "failed:", e)
-    else:
+    if not path:
         raise RuntimeError(f"ECMWF unavailable: {last_err}")
 
     # keep only North America from each global field, so memory stays small
