@@ -200,8 +200,9 @@ function clock(t) { return new Date(Date.now() + t * 60000).toLocaleTimeString([
 function showFrame() {
   allFrames.forEach((f) => f.layer.setOpacity(frames.includes(f) && frames[frame] === f ? state.set.opacity : 0));
   const f = frames[frame];
-  $('#ptime').textContent = state.layer === 'sat' ? 'Satellite' : f.model
-    ? new Date(f.time * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric' }) + (f.label === 'Now' ? ' · Now' : '')
+  const when = (t) => new Date(t * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric' });
+  $('#ptime').textContent = state.layer === 'sat' ? 'Satellite'
+    : f.time != null ? `${f.label} · ${when(f.time)}`       // 7-day frames carry a real timestamp
     : `${f.label} · ${clock(f.t)}`;
   showWapi(); showBuilt(); drawModel();
   if (frames === MODEL) $('#model').textContent = f.built ? builtNote(f) : f.wapi
@@ -388,7 +389,7 @@ function showBuilt() {
 }
 function builtNote(f) {
   const run = (k) => fcast?.runs?.[k] ? new Date(fcast.runs[k]).toISOString().slice(11, 13) + 'Z' : '';
-  const key = ' Rain green → red, snow blue, ice/mix pink.';
+  const key = ' Rain green → yellow → red, snow blue, ice/mix pink.';
   return f.src === 'hrrr' ? `NOAA HRRR 3 km simulated radar, hourly (run ${run('hrrr')}).${key}`
     : `ECMWF model precipitation, ${f.span}-hourly (run ${run('ecmwf')}).${key} Less certain each day out.`;
 }

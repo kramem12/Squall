@@ -66,9 +66,10 @@ def unit_xyz(lat, lon):
 
 # ---------------------------------------------------------------- colours
 # NWS-style reflectivity scale. Index 0 is transparent.
-RAIN = [(10, "#04e9e7"), (15, "#019ff4"), (20, "#0300f4"), (25, "#02fd02"), (30, "#01c501"), (35, "#008e00"),
-        (40, "#fdf802"), (45, "#e5bc00"), (50, "#fd9500"), (55, "#fd0000"), (60, "#d40000"), (65, "#bc0000"),
-        (70, "#f800fd"), (75, "#9854c6")]
+# Rain never uses blue, so blue always means snow and pink always means ice or a mix.
+RAIN = [(10, "#a6e3a0"), (15, "#6fd16a"), (20, "#38b83c"), (25, "#169a26"), (30, "#0b7a1d"), (35, "#f2e41d"),
+        (40, "#f5bd12"), (45, "#f58c0f"), (50, "#ee4b10"), (55, "#d3141c"), (60, "#a10a18"), (65, "#ff3ad8"),
+        (70, "#b52ad6"), (75, "#ffffff")]
 SNOW = [(10, "#b8e3ff"), (15, "#8ccaff"), (20, "#5aa9ff"), (25, "#3381f5"), (30, "#1c5bd9"), (35, "#0f3aa8")]
 MIX = [(10, "#ffc2ea"), (20, "#ff8fd6"), (30, "#ff52bd"), (40, "#d81b98")]
 PALETTE = [(0, 0, 0)]
