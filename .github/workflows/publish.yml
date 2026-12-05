@@ -25,6 +25,18 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Decide whether the maps need rebuilding
+        id: plan
+        run: |
+          # A push that only changes the app reuses the published maps; anything touching
+          # the map code, and every scheduled or manual run, rebuilds them with fresh data.
+          if [ "${{ github.event_name }}" = "push" ] && git cat-file -e "${{ github.event.before }}" 2>/dev/null \
+             && ! git diff --name-only "${{ github.event.before }}" "${{ github.sha }}" | grep -qE '^(scripts/|\.github/)'; then
+            echo "reuse=1" >> "$GITHUB_OUTPUT"; echo "App-only change: reusing the published maps"
+          fi
 
       - uses: actions/setup-python@v5
         with:
@@ -35,7 +47,14 @@ jobs:
       - name: Install
         run: pip install -r scripts/requirements.txt
 
+      - name: Reuse the published maps (app-only change)
+        id: reuse
+        if: steps.plan.outputs.reuse == '1'
+        continue-on-error: true
+        run: python scripts/reuse_maps.py https://kramem12.github.io/Squall/ _site/data
+
       - name: Build 7-day forecast radar maps
+        if: steps.plan.outputs.reuse != '1' || steps.reuse.outcome == 'failure'
         continue-on-error: true   # the site still publishes if a data source is down
         timeout-minutes: 28
         env:
