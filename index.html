@@ -33,13 +33,15 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
 #pf{display:flex;background:rgba(16,20,28,.9);border-radius:22px;height:44px;padding:4px}
 #pf button{padding:0 12px;border-radius:18px;font-size:14px;font-weight:600;color:var(--mute)}
 #pf button.on{background:var(--blue);color:#fff}
-#ticks{position:fixed;top:calc(var(--st) + 60px);left:14px;right:70px;display:flex;gap:5px;z-index:500;flex-wrap:wrap}
-#ticks button{width:24px;height:16px;background:none;padding:5px 0}
-#ticks button i{display:block;height:6px;border-radius:3px;background:rgba(255,255,255,.35)}
-#ticks button.fut i{background:rgba(255,210,63,.45)}
-#ticks button.on i{background:#fff}
-#model{position:fixed;top:calc(var(--st) + 80px);left:14px;z-index:500;font-size:11px;color:#ffd23f;display:none;text-shadow:0 0 3px #000}
-#legend{position:fixed;right:12px;top:calc(var(--st) + 62px);z-index:500;background:rgba(16,20,28,.85);border-radius:10px;padding:6px 8px;font-size:11px;color:#c9d1dc;display:none;max-width:190px;cursor:pointer}
+#ticks{position:fixed;top:calc(var(--st) + 58px);left:12px;right:12px;max-width:520px;display:flex;align-items:center;gap:8px;z-index:500;background:rgba(16,20,28,.85);border-radius:22px;padding:0 14px;height:44px;backdrop-filter:blur(8px)}
+#ticks span{font-size:11px;color:var(--mute);white-space:nowrap;font-variant-numeric:tabular-nums}
+#scrub{flex:1;width:auto;height:44px;margin:0;background:transparent;-webkit-appearance:none;appearance:none;touch-action:none}
+#scrub::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:var(--trk)}
+#scrub::-moz-range-track{height:6px;border-radius:3px;background:var(--trk)}
+#scrub::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;border-radius:12px;background:#fff;margin-top:-9px;box-shadow:0 1px 4px rgba(0,0,0,.6)}
+#scrub::-moz-range-thumb{width:24px;height:24px;border:0;border-radius:12px;background:#fff}
+#model{position:fixed;top:calc(var(--st) + 106px);left:14px;z-index:500;font-size:11px;color:#ffd23f;display:none;text-shadow:0 0 3px #000}
+#legend{position:fixed;right:12px;top:calc(var(--st) + 110px);z-index:500;background:rgba(16,20,28,.85);border-radius:10px;padding:6px 8px;font-size:11px;color:#c9d1dc;display:none;max-width:190px;cursor:pointer}
 #legend b{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
 #legend.min div:not(:first-child){display:none}
 .wind{display:flex;flex-direction:column;align-items:center;text-shadow:0 0 3px #000,0 0 3px #000;pointer-events:none}
@@ -97,7 +99,7 @@ h3{color:#8fa0b5;font-size:13px;margin:20px 16px 8px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0 8px}
 input[type=range]{width:140px;accent-color:var(--blue)}
 .foot{color:#8a94a3;font-size:13px;margin:10px 0 0}
-#toast{position:fixed;left:50%;top:calc(var(--st) + 110px);transform:translateX(-50%);background:rgba(16,20,28,.92);padding:8px 14px;border-radius:16px;font-size:14px;z-index:800;display:none;max-width:90vw}
+#toast{position:fixed;left:50%;top:calc(var(--st) + 150px);transform:translateX(-50%);background:rgba(16,20,28,.92);padding:8px 14px;border-radius:16px;font-size:14px;z-index:800;display:none;max-width:90vw}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -200,7 +202,7 @@ function showFrame() {
   allFrames.forEach((f) => f.layer.setOpacity(frames.includes(f) && frames[frame] === f ? state.set.opacity : 0));
   const f = frames[frame];
   $('#ptime').textContent = state.layer === 'sat' ? 'Satellite' : `${f.label} · ${clock(f.t)}`;
-  [...$('#ticks').children].forEach((b, i) => b.classList.toggle('on', i === frame));
+  const sc = $('#scrub'); if (sc && +sc.value !== frame) sc.value = frame;
 }
 function setLayer() {
   allFrames.forEach((f) => map.removeLayer(f.layer));
@@ -208,14 +210,21 @@ function setLayer() {
   const radar = state.layer === 'radar';
   frames = state.layer === 'sat' ? SAT : radar ? (state.mode === 'future' ? FUTURE : PAST) : [];
   $('#pf').style.display = radar ? 'flex' : 'none';
-  $('#play').style.visibility = $('#ticks').style.visibility = frames.length ? 'visible' : 'hidden';
+  $('#play').style.visibility = frames.length ? 'visible' : 'hidden';
+  $('#ticks').style.display = frames.length > 1 ? 'flex' : 'none';
   $('#model').style.display = radar && state.mode === 'future' ? 'block' : 'none';
-  $('#ticks').style.top = '';
   if (!frames.length) return;
   frames.forEach((f) => f.layer.addTo(map));
   if (frame >= frames.length) frame = state.mode === 'future' ? 0 : frames.length - 1;
-  $('#ticks').innerHTML = frames.length > 1 ? frames.map((f) => `<button class="${f.fut ? 'fut' : ''}" aria-label="${f.label}"><i></i></button>`).join('') : '';
-  [...$('#ticks').children].forEach((b, i) => b.onclick = () => { playing = false; frame = i; $('#pi').textContent = '▶'; setLayer(); });
+  if (frames.length > 1) {
+    const fut = state.mode === 'future', grad = fut ? 'linear-gradient(90deg,#fff,#ffd23f)' : 'linear-gradient(90deg,rgba(255,255,255,.35),#fff)';
+    $('#ticks').innerHTML = `<span>${frames[0].label}</span><input type="range" id="scrub" min="0" max="${frames.length - 1}" step="1" value="${frame}" aria-label="Scroll through radar frames" style="--trk:${grad}"><span>${frames[frames.length - 1].label}</span>`;
+    const sc = $('#scrub');
+    const pause = () => { if (playing) { playing = false; clearInterval(timer); $('#pi').textContent = '▶'; } };
+    sc.addEventListener('pointerdown', pause); sc.addEventListener('touchstart', pause, { passive: true });
+    sc.oninput = () => { pause(); frame = +sc.value; showFrame(); };
+    ['pointerdown', 'touchstart', 'mousedown', 'dblclick', 'wheel'].forEach((ev) => sc.addEventListener(ev, (e) => e.stopPropagation(), { passive: true }));
+  } else $('#ticks').innerHTML = '';
   $('#play').querySelector('#pi').style.display = frames.length > 1 ? '' : 'none';
   if (playing && frames.length > 1) timer = setInterval(() => { frame = (frame + 1) % frames.length; showFrame(); }, 750);
   showFrame();
@@ -223,6 +232,12 @@ function setLayer() {
 document.querySelectorAll('[data-pf]').forEach((b) => b.onclick = () => {
   state.mode = b.dataset.pf; document.querySelectorAll('[data-pf]').forEach((x) => x.classList.toggle('on', x === b));
   frame = state.mode === 'future' ? 0 : PAST.length - 1; setLayer();
+});
+document.addEventListener('keydown', (e) => {
+  if (frames.length < 2 || /INPUT|TEXTAREA/.test(e.target.tagName) && e.target.id !== 'scrub') return;
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); playing = false; clearInterval(timer); $('#pi').textContent = '▶';
+    frame = (frame + (e.key === 'ArrowRight' ? 1 : -1) + frames.length) % frames.length; showFrame(); }
+  if (e.key === ' ' && e.target === document.body) { e.preventDefault(); $('#play').click(); }
 });
 $('#play').onclick = () => { playing = !playing; $('#pi').textContent = playing ? '❚❚' : '▶'; setLayer(); };
 setInterval(() => { stamp = Date.now(); allFrames.forEach((f) => map.hasLayer(f.layer) && f.layer.redraw()); }, 5 * 60 * 1000);
