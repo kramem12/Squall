@@ -39,7 +39,12 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
 #scrub::-moz-range-track{height:6px;border-radius:3px;background:var(--trk)}
 #scrub::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;border-radius:12px;background:#fff;margin-top:-9px;box-shadow:0 1px 4px rgba(0,0,0,.6)}
 #scrub::-moz-range-thumb{width:24px;height:24px;border:0;border-radius:12px;background:#fff}
-#model{position:fixed;top:calc(var(--st) + 106px);left:14px;right:70px;max-width:520px;z-index:500;font-size:11px;color:#ffd23f;display:none;text-shadow:0 0 3px #000,0 0 3px #000}
+#model{position:fixed;top:calc(var(--st) + 108px);left:14px;right:70px;max-width:520px;z-index:500;display:none}
+/* color key under the timeline: rain, then snow, then ice/mix, with gaps between */
+.rkey{display:flex;gap:12px;align-items:flex-start}
+.rkey .seg{display:flex;flex-direction:column;gap:3px;min-width:0}
+.rkey i{display:block;height:8px;border-radius:4px;box-shadow:0 0 0 1px rgba(0,0,0,.45)}
+.rkey span{display:flex;justify-content:space-between;font-size:10px;line-height:1.1;color:#dbe2ea;text-shadow:0 0 3px #000,0 0 3px #000;white-space:nowrap}
 #legend{position:fixed;left:12px;top:calc(var(--st) + 150px);z-index:500;background:rgba(16,20,28,.85);border-radius:10px;padding:6px 8px;font-size:11px;color:#c9d1dc;display:none;max-width:190px;cursor:pointer}
 #legend b{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
 #legend.min div:not(:first-child){display:none}
@@ -248,11 +253,17 @@ function showFrame() {
     : `${f.label} · ${clock(f.t)}`;
   showWapi(); showBuilt(); drawModel();
   if (needGrid() && (frames === MODEL || (windGrid && windGrid.built && Math.abs(windGrid.t - Date.now() / 1000) > 5400))) gridFollowsSlider();
-  if (frames === NOWF) { $('#model').style.display = f.fut ? 'block' : 'none'; $('#model').textContent = 'Future radar: HRRR model forecast'; }
-  if (frames === MODEL) $('#model').textContent = f.built ? builtNote(f) : f.wapi
-    ? 'Forecast precipitation map (WeatherAPI.com), not real radar. Hourly for 3 days, then the NWS blend.'
-    : `${model && model.src === 'best' ? 'Global forecast model' : 'NWS National Blend of Models'} precipitation, days 3–7, 3-hourly. Less certain each day out.`;
   const sc = $('#scrub'); if (sc && +sc.value !== frame) sc.value = frame;
+}
+// Color key below the timeline. 7-day maps are coloured by precipitation type; live and 2-hour
+// radar use the standard NWS reflectivity colours (radar alone can't tell rain from snow).
+const K_RAIN = ['#a6e3a0', '#6fd16a', '#38b83c', '#169a26', '#0b7a1d', '#f2e41d', '#f5bd12', '#f58c0f', '#ee4b10', '#d3141c', '#a10a18', '#ff3ad8', '#b52ad6'];
+const K_SNOW = ['#b8e3ff', '#8ccaff', '#5aa9ff', '#3381f5', '#1c5bd9', '#0f3aa8'];
+const K_MIX = ['#ffc2ea', '#ff8fd6', '#ff52bd', '#d81b98'];
+const K_NWS = ['#04e9e7', '#019ff4', '#0300f4', '#02fd02', '#01c501', '#008e00', '#fdf802', '#e5bc00', '#fd9500', '#fd0000', '#d40000', '#bc0000', '#f800fd', '#9854c6'];
+const seg = (cols, name, grow, right = '') => `<div class="seg" style="flex:${grow}"><i style="background:linear-gradient(90deg,${cols.join(',')})"></i><span><b style="font-weight:600">${name}</b><em style="font-style:normal;opacity:.75">${right}</em></span></div>`;
+function radarKey(week) {
+  return `<div class="rkey">${week ? seg(K_RAIN, 'Rain', 3, 'heavy') + seg(K_SNOW, 'Snow', 1.3) + seg(K_MIX, 'Ice', 1) : seg(K_NWS, 'Light', 1, 'heavy')}</div>`;
 }
 function setLayer() {
   allFrames.forEach((f) => map.removeLayer(f.layer));
@@ -269,8 +280,8 @@ function setLayer() {
   $('#pf').style.display = radar ? 'flex' : 'none';
   $('#play').style.visibility = frames.length ? 'visible' : 'hidden';
   $('#ticks').style.display = frames.length > 1 ? 'flex' : 'none';
-  $('#model').style.display = week ? 'block' : 'none';
-  $('#model').textContent = 'Future radar is the HRRR model forecast';
+  $('#model').style.display = radar ? 'block' : 'none';
+  $('#model').innerHTML = radarKey(week);
   if (!frames.length) { drawModel(); return; }
   frames.forEach((f) => f.layer && f.layer.addTo(map));
   if (frame >= frames.length) frame = week ? 0 : NOW_I;
