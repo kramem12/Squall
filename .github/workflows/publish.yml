@@ -67,3 +67,34 @@ jobs:
       - id: deploy
         name: Report the site address
         run: echo "page_url=${{ steps.deploy_first.outputs.page_url || steps.deploy_retry.outputs.page_url }}" >> "$GITHUB_OUTPUT"
+
+  # Open the published site in a headless browser (iPhone and desktop sizes), click through
+  # the main features, and save screenshots + an error report to the `checks` branch.
+  check:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install a headless browser
+        run: |
+          pip install playwright==1.49.1
+          python -m playwright install --with-deps chromium
+      - name: Give the new version a minute to go live
+        run: sleep 60
+      - name: Click through the site and take screenshots
+        run: python scripts/check_site.py https://kramem12.github.io/Squall/ checks
+      - name: Save results to the checks branch
+        run: |
+          cd checks
+          git init -q -b checks
+          git config user.name "squall-check"
+          git config user.email "squall-check@users.noreply.github.com"
+          git add -A
+          git commit -qm "Site check for ${GITHUB_SHA::7} ($(date -u +%Y-%m-%dT%H:%MZ))"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" checks
