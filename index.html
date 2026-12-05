@@ -64,7 +64,7 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
 #quick button.on+.qleg.open{background:linear-gradient(rgba(47,111,237,.9),rgba(16,20,28,.9) 26px)}
 .qleg .u{font-size:10px;font-weight:700;color:#fff;text-align:center;margin-bottom:4px}
 .qleg .k{position:relative;height:var(--h);margin-left:2px}
-.qleg .bar{position:absolute;left:0;top:0;bottom:0;width:9px;border-radius:5px}
+.qleg .bar{position:absolute;left:0;top:0;bottom:0;width:9px;height:auto;min-width:0;flex:none;border-radius:5px}   /* override the forecast panel's .bar */
 .qleg .lab{position:absolute;right:0;transform:translateY(-50%);font-size:9.5px;line-height:1;color:#dbe2ea;font-variant-numeric:tabular-nums;white-space:nowrap}
 .windmk{opacity:var(--opWind,1)}.tmpmk{opacity:var(--opTemp,1)}
 .tmp{font-weight:800;font-size:13px;text-shadow:0 0 3px #000,0 0 3px #000,0 0 2px #000;white-space:nowrap;pointer-events:none}
