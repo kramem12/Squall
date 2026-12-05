@@ -61,6 +61,7 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
 .qleg .k{position:relative;height:var(--h);margin-left:2px}
 .qleg .bar{position:absolute;left:0;top:0;bottom:0;width:9px;border-radius:5px}
 .qleg .lab{position:absolute;right:0;transform:translateY(-50%);font-size:9.5px;line-height:1;color:#dbe2ea;font-variant-numeric:tabular-nums;white-space:nowrap}
+.windmk{opacity:var(--opWind,1)}.tmpmk{opacity:var(--opTemp,1)}
 .tmp{font-weight:800;font-size:13px;text-shadow:0 0 3px #000,0 0 3px #000,0 0 2px #000;white-space:nowrap;pointer-events:none}
 #qpfp{display:none}
 .cell{width:14px;height:14px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px #000}
@@ -172,7 +173,11 @@ input[type=range]{width:140px;accent-color:var(--blue)}
   <div class="sec">Warnings to show</div>
   <div class="chips" id="wcat"></div>
   <div class="sec">Settings</div>
-  <div class="row"><span class="n">Layer opacity</span><input type="range" id="op" min="0.2" max="1" step="0.05"></div>
+  <div class="sec" style="margin-top:6px;font-weight:600">Opacity</div>
+  <div class="row"><span class="n">Radar</span><input type="range" data-op="radar" min="0.1" max="1" step="0.05" aria-label="Radar opacity"></div>
+  <div class="row"><span class="n">Rain totals</span><input type="range" data-op="rain" min="0.1" max="1" step="0.05" aria-label="Rain totals opacity"></div>
+  <div class="row"><span class="n">Temperature</span><input type="range" data-op="temp" min="0.1" max="1" step="0.05" aria-label="Temperature opacity"></div>
+  <div class="row"><span class="n">Wind</span><input type="range" data-op="wind" min="0.1" max="1" step="0.05" aria-label="Wind opacity"></div>
   <div class="row"><span class="n">Units</span><button class="chip" data-u="imperial">°F mph inHg</button><button class="chip" data-u="metric">°C km/h mb</button></div>
   <div class="row"><span class="n">Base map</span><button class="chip" data-b="dark">Dark</button><button class="chip" data-b="light">Road</button><button class="chip" data-b="sat">Satellite</button></div>
   <p class="foot">Long-press the map for any spot's forecast; taps never drop a pin. Tap a storm cell for its threat analysis. Radar, storm tracks, fronts and warnings cover the US.<br>Data: NOAA NEXRAD, HRRR and GOES via Iowa Environmental Mesonet · NWS · WPC · Open-Meteo · USGS · Esri.</p>
@@ -199,7 +204,7 @@ const state = {
   tempStyle: store.get('tempStyle', 'numbers'),
   wcat: store.get('wcat', ['severe', 'flood', 'tropical', 'winter', 'marine', 'other']),
   streamLevel: store.get('streamLevel', 'surface'),
-  set: Object.assign({ opacity: 0.7, units: 'imperial', base: 'dark' }, store.get('settings', {})),
+  set: Object.assign({ opacity: 0.7, units: 'imperial', base: 'dark', opRain: 1, opTemp: 1, opWind: 1 }, store.get('settings', {})),
   spot: store.get('spot', { lat: 42.33, lon: -83.05, name: 'Detroit, MI' }),
   favs: store.get('favs', []),
   me: null, mode: 'now',
@@ -523,7 +528,7 @@ function drawArrows() {
   const m = metric();
   screenPoints().forEach((p) => { const w = windAt(p.lat, p.lng); if (!w) return;
     const sp = Math.hypot(w[0], w[1]), toward = (Math.atan2(w[0], w[1]) * 180 / Math.PI + 360) % 360;
-    L.marker(p, { interactive: false, keyboard: false, icon: L.divIcon({ className: '', iconSize: [30, 34], iconAnchor: [15, 17],
+    L.marker(p, { interactive: false, keyboard: false, icon: L.divIcon({ className: 'windmk', iconSize: [30, 34], iconAnchor: [15, 17],
       html: `<div class="wind" style="color:${speedColor(sp, windGrid.jet)}"><span style="transform:rotate(${toward}deg)">↑</span><em>${Math.round(m ? sp * 1.609 : sp)}</em></div>` }) }).addTo(arrowLayer); });
 }
 
@@ -543,7 +548,7 @@ function drawTemps() {
   if (!state.ov.temps || !windGrid || state.tempStyle === 'shaded') return;
   const m = metric(), side = state.ov.arrows;
   screenPoints().forEach((p) => { const f = sample(windGrid.tF, p.lat, p.lng); if (f == null || isNaN(f)) return;
-    L.marker(p, { interactive: false, keyboard: false, icon: L.divIcon({ className: '', iconSize: [40, 18], iconAnchor: side ? [-12, 10] : [20, 9],
+    L.marker(p, { interactive: false, keyboard: false, icon: L.divIcon({ className: 'tmpmk', iconSize: [40, 18], iconAnchor: side ? [-12, 10] : [20, 9],
       html: `<div class="tmp" style="color:${tempColor(f)}">${Math.round(m ? (f - 32) / 1.8 : f)}°</div>` }) }).addTo(tempLayer); });
 }
 
@@ -569,10 +574,11 @@ function paintGrid(values, colorAt, alpha) {
 }
 const hexRGB = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 // Contour bands, drawn like the NWS rain-totals map: smooth outlined bands with a light fill.
-const bandRenderer = L.canvas({ pane: 'shadePane', padding: 0.4 });
+['tempPane', 344, 'rainPane', 346, 'qpfPane', 398].forEach((v, i, a) => { if (i % 2 === 0) { const p = map.createPane(v); p.style.zIndex = a[i + 1]; p.style.pointerEvents = 'none'; } });
+const tempRenderer = L.canvas({ pane: 'tempPane', padding: 0.4 }), rainRenderer = L.canvas({ pane: 'rainPane', padding: 0.4 });
 const bandStyle = (f) => ({ fillColor: f.properties.c, fillOpacity: 0.24, color: f.properties.c, weight: 1, opacity: 0.75 });
-const tempBands = L.geoJSON(null, { renderer: bandRenderer, interactive: false, style: bandStyle }).addTo(map);
-const rainBands = L.geoJSON(null, { renderer: bandRenderer, interactive: false, style: bandStyle }).addTo(map);
+const tempBands = L.geoJSON(null, { renderer: tempRenderer, interactive: false, style: bandStyle }).addTo(map);
+const rainBands = L.geoJSON(null, { renderer: rainRenderer, interactive: false, style: bandStyle }).addTo(map);
 const T_STEPS = Array.from({ length: 32 }, (_, i) => -40 + i * 5);                   // every 5 F
 const R_STEPS = [0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5, 7];       // inches, as the NWS map
 function contourBands(layer, values, scale, steps, colorOf) {
@@ -780,7 +786,7 @@ const QPF_COL = [[0.01, '#c8f0b8'], [0.1, '#8fdc7c'], [0.25, '#4cbf4a'], [0.5, '
   [1.5, '#ee4b10'], [1.75, '#d3141c'], [2, '#a10a18'], [2.5, '#ff3ad8'], [3, '#b52ad6'], [4, '#7a1fa8'], [5, '#4b1380'], [7, '#ffffff']];
 const qpfColor = (v) => { let c = QPF_COL[0][1]; QPF_COL.forEach(([t, col]) => { if (v >= t) c = col; }); return c; };
 const qpfAmt = (v) => metric() ? `${Math.round(v * 25.4)} mm` : `${v} in`;
-const qpfLayer = L.geoJSON(null, {
+const qpfLayer = L.geoJSON(null, { pane: 'qpfPane', renderer: L.svg({ pane: 'qpfPane' }),
   style: (f) => ({ color: qpfColor(f.properties.qpf), weight: 0.8, opacity: .55, fillColor: qpfColor(f.properties.qpf), fillOpacity: .26 }),
   onEachFeature: (f, l) => l.bindPopup(() => { const p = f.properties, d = QPF_DAYS.find(([k]) => k === state.qpfDay)?.[1] || '';
     return `<b>${d}: ${qpfAmt(p.qpf)} or more</b><div class="sm">NWS Weather Prediction Center forecast of rain plus melted snow${p.start_time ? `<br>${esc(p.start_time)} to ${esc(p.end_time)}` : ''}</div>`; }),
@@ -892,8 +898,19 @@ function applyOverlay(k) {
   if (k === 'alerts') loadAlerts();
   if (k === 'quakes') loadQuakes();
 }
-const op = $('#op'); op.value = state.set.opacity;
-op.oninput = () => { state.set.opacity = +op.value; save(); showFrame(); };
+// opacity sliders: radar, rain totals, temperature, wind
+const OPKEY = { radar: 'opacity', rain: 'opRain', temp: 'opTemp', wind: 'opWind' };
+function applyOpacity() {
+  const o = state.set;
+  map.getPane('rainPane').style.opacity = map.getPane('qpfPane').style.opacity = o.opRain;
+  map.getPane('tempPane').style.opacity = o.opTemp;
+  map.getPane('streamPane').style.opacity = o.opWind;
+  document.documentElement.style.setProperty('--opWind', o.opWind);
+  document.documentElement.style.setProperty('--opTemp', o.opTemp);
+}
+document.querySelectorAll('[data-op]').forEach((r) => { r.value = state.set[OPKEY[r.dataset.op]];
+  r.oninput = () => { state.set[OPKEY[r.dataset.op]] = +r.value; save(); if (r.dataset.op === 'radar') showFrame(); else applyOpacity(); }; });
+applyOpacity();
 document.querySelectorAll('[data-u]').forEach((b) => b.onclick = () => { state.set.units = b.dataset.u; save(); renderPanel(); loadForecast(); drawArrows(); drawTemps(); drawShades(); legend(); quickState(); });
 document.querySelectorAll('[data-b]').forEach((b) => b.onclick = () => { state.set.base = b.dataset.b; save(); renderPanel(); setBase(); });
 const openLayers = (o) => { $('#layers').classList.toggle('open', o); $('#scrim').classList.toggle('open', o); };
