@@ -203,8 +203,8 @@ function showFrame() {
   $('#ptime').textContent = state.layer === 'sat' ? 'Satellite' : f.model
     ? new Date(f.time * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric' }) + (f.label === 'Now' ? ' · Now' : '')
     : `${f.label} · ${clock(f.t)}`;
-  showWapi(); drawModel();
-  if (frames === MODEL) $('#model').textContent = f.wapi
+  showWapi(); showBuilt(); drawModel();
+  if (frames === MODEL) $('#model').textContent = f.built ? builtNote(f) : f.wapi
     ? 'Forecast precipitation map (WeatherAPI.com), not real radar. Hourly for 3 days, then the NWS blend.'
     : `${model && model.src === 'best' ? 'Global forecast model' : 'NWS National Blend of Models'} precipitation, days 3–7, 3-hourly. Less certain each day out.`;
   const sc = $('#scrub'); if (sc && +sc.value !== frame) sc.value = frame;
@@ -213,8 +213,13 @@ function setLayer() {
   allFrames.forEach((f) => map.removeLayer(f.layer));
   clearInterval(timer);
   const radar = state.layer === 'radar', week = radar && state.mode === 'week';
-  wLayers.forEach((l) => map.removeLayer(l));
-  if (week && (!MODEL.length || MODEL[0].time < Math.floor(Date.now() / 3600000) * 3600)) { MODEL.splice(0, MODEL.length, ...tileFrames()); loadModel(true); }
+  wLayers.forEach((l) => map.removeLayer(l)); fLayers.forEach((l) => map.removeLayer(l));
+  if (week && (!MODEL.length || MODEL[0].time * 1000 < Date.now() - 90 * 60000)) {
+    MODEL.length = 0; frames = []; drawModel();
+    $('#ptime').textContent = 'Loading 7 days…'; $('#ticks').style.display = 'none';
+    prepareWeek().then(() => { if (state.layer === 'radar' && state.mode === 'week') setLayer(); });
+    return;
+  }
   frames = state.layer === 'sat' ? SAT : radar ? (state.mode === 'future' ? FUTURE : week ? MODEL : PAST) : [];
   $('#pf').style.display = radar ? 'flex' : 'none';
   $('#play').style.visibility = frames.length ? 'visible' : 'hidden';
@@ -234,7 +239,7 @@ function setLayer() {
     ['pointerdown', 'touchstart', 'mousedown', 'dblclick', 'wheel'].forEach((ev) => sc.addEventListener(ev, (e) => e.stopPropagation(), { passive: true }));
   } else $('#ticks').innerHTML = '';
   $('#play').querySelector('#pi').style.display = frames.length > 1 ? '' : 'none';
-  if (playing && frames.length > 1) timer = setInterval(() => { frame = (frame + 1) % frames.length; showFrame(); }, week ? 550 : 750);
+  if (playing && frames.length > 1) timer = setInterval(() => { frame = (frame + 1) % frames.length; showFrame(); }, week ? 600 : 750);
   showFrame();
 }
 document.querySelectorAll('[data-pf]').forEach((b) => b.onclick = () => {
@@ -336,8 +341,51 @@ function drawModel() {
   mctx.drawImage(mimg, nw.x - cw / 2, nw.y - ch / 2, cw * GN, ch * GN);
 }
 map.on('zoomstart', () => mctx.clearRect(0, 0, mcv.width, mcv.height));
-map.on('moveend', () => { if (frames === MODEL && MODEL.length) { drawModel(); loadModel(false); } });
-setInterval(() => { if (frames === MODEL) loadModel(true); }, 30 * 60000);
+map.on('moveend', () => { if (frames === MODEL && MODEL.length && !MODEL[0].built) { drawModel(); loadModel(false); } });
+setInterval(() => { if (frames === MODEL && MODEL.length && !MODEL[0].built) loadModel(true); }, 30 * 60000);
+
+// ---------- built forecast radar: NOAA HRRR (0–48 h) + ECMWF (to 7 days), drawn every 3 h by the repo's GitHub Action ----------
+let fcast = null, fcastAt = 0;
+const fLayers = new Map();
+async function loadBuilt() {
+  if (fcast && Date.now() - fcastAt < 10 * 60000) return fcast;
+  try {
+    const m = await getJSON(`data/manifest.json?v=${Math.floor(Date.now() / 600000)}`);
+    const keep = m.frames.filter((f) => f.t * 1000 >= Date.now() - 40 * 60000);
+    if (keep.length < 6) throw new Error('stale');
+    fcast = { ...m, frames: keep }; fcastAt = Date.now();
+  } catch { fcast = null; }
+  return fcast;
+}
+async function prepareWeek() {
+  const m = await loadBuilt();
+  if (m) {
+    const bounds = L.latLngBounds(m.bounds);
+    const list = m.frames.map((f) => { const h = Math.round((f.t * 1000 - Date.now()) / 3600000);
+      return { built: true, time: f.t, src: f.src, span: f.span || 1, url: `data/${f.file}`, bounds,
+        label: h <= 0 ? 'Now' : h < 48 ? `+${h} h` : `+${(h / 24).toFixed(1)} d` }; });
+    list[list.length - 1].label = `+${Math.round((list[list.length - 1].time * 1000 - Date.now()) / 86400000)} days`;
+    MODEL.splice(0, MODEL.length, ...list);
+  } else {                      // built maps not published yet: fall back to WeatherAPI tiles + NWS blend grid
+    MODEL.splice(0, MODEL.length, ...tileFrames()); loadModel(true);
+  }
+  frame = 0;
+}
+function showBuilt() {
+  const want = frames === MODEL ? [-1, 0, 1, 2, 3].map((k) => frames[frame + k]).filter((f) => f && f.built) : [];
+  fLayers.forEach((l, url) => { if (!want.some((f) => f.url === url)) { map.removeLayer(l); fLayers.delete(url); } });   // keep memory small on phones
+  want.forEach((f) => {
+    if (!fLayers.has(f.url)) fLayers.set(f.url, L.imageOverlay(f.url, f.bounds, { pane: 'wx', opacity: 0, interactive: false,
+      attribution: f.src === 'hrrr' ? 'Forecast radar: NOAA HRRR' : 'Forecast precipitation: ECMWF (CC BY 4.0)' }).addTo(map));
+    fLayers.get(f.url).setOpacity(f === frames[frame] ? Math.min(1, state.set.opacity + 0.25) : 0);
+  });
+}
+function builtNote(f) {
+  const run = (k) => fcast?.runs?.[k] ? new Date(fcast.runs[k]).toISOString().slice(11, 13) + 'Z' : '';
+  const key = ' Rain green → red, snow blue, ice/mix pink.';
+  return f.src === 'hrrr' ? `NOAA HRRR 3 km simulated radar, hourly (run ${run('hrrr')}).${key}`
+    : `ECMWF model precipitation, ${f.span}-hourly (run ${run('ecmwf')}).${key} Less certain each day out.`;
+}
 
 // ---------- wind grid (shared by windstreams and arrows) ----------
 let windGrid = null, windReq = 0;

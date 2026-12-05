@@ -1,0 +1,55 @@
+name: Build forecast radar and publish
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 */3 * * *"   # every 3 hours, shortly after new HRRR / ECMWF data lands
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: scripts/requirements.txt
+
+      - name: Install
+        run: pip install -r scripts/requirements.txt
+
+      - name: Build 7-day forecast radar maps
+        continue-on-error: true   # the site still publishes if a data source is down
+        run: python scripts/build_forecast.py _site/data
+
+      - name: Add the app files
+        run: |
+          mkdir -p _site
+          cp index.html manifest.json icon.svg apple-touch-icon.png icon-192.png icon-512.png _site/
+          touch _site/.nojekyll
+          ls -la _site _site/data | head -20
+          du -sh _site
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v4
