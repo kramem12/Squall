@@ -441,6 +441,7 @@ void main() {
       if (isReady(f)) { want = null; begin(f, ms); } else want = { f, ms };
     },
     showing: (f) => drawn === f || (B === f && !!f),
+    any: () => !!(A || B),
     draw, urls,
   };
   return RV;
@@ -461,7 +462,9 @@ async function cpuColour(url) {
   const c = document.createElement('canvas'); c.width = v.width; c.height = v.height; c.getContext('2d').putImageData(out, 0, 0);
   return new Promise((res) => c.toBlob((b) => res(URL.createObjectURL(b)), 'image/png'));
 }
-RV.attach(map); window.squall = { map, RV };   // handles for the site check
+RV.attach(map);
+window.squall = { map, RV,             // handles for the site check: is any radar on screen right now?
+  onScreen: () => (RV.ok && RV.any()) || [...visible, ...leaving].some((l) => map.hasLayer(l) && layerReady(l) && l.options.opacity > 0) };
 // ---- frame display: preload a few frames ahead, fade the new frame in on top of the old one
 // (which stays fully visible underneath, so the radar never dims or flashes), then hide the old one.
 let visible = new Set();
