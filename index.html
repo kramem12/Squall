@@ -1031,7 +1031,7 @@ async function showBorders(on) {
       const inner = topojson.mesh(us, us.objects.states, (a, b) => a !== b), outer = topojson.mesh(us, us.objects.nation);
       const pane = map.createPane('borderPane'); pane.style.zIndex = 356; pane.style.pointerEvents = 'none';
       const line = (g, color, weight, opacity) => L.geoJSON(g, { pane: 'borderPane', interactive: false, style: { color, weight, opacity, lineJoin: 'round' } });
-      borderLayer = L.layerGroup([line(inner, '#000', 3.4, 0.35), line(outer, '#000', 3.8, 0.35), line(inner, '#fff', 1.3, 0.85), line(outer, '#fff', 1.6, 0.9)]);
+      borderLayer = L.layerGroup([line(inner, '#fff', 3.6, 0.4), line(outer, '#fff', 4.2, 0.45), line(inner, '#0d0f14', 1.8, 0.95), line(outer, '#0d0f14', 2.3, 0.95)]);   // dark lines, thin light halo
     } catch { /* borders are a nice-to-have */ }
     borderLoading = false;
   }
