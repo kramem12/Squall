@@ -107,6 +107,32 @@ def keep(t, dbz, ptype, src):
     SHARP[t] = (q, ptype.astype(np.uint8), src)
 
 
+def save_vals(dbz, ptype, path):
+    """Store the radar values, not colours, so the app can colour every screen pixel smoothly at any
+    zoom. For a frame named X.png this writes:
+      X.webp   greyscale radar strength, code = 2*(dBZ+10) in half-dBZ steps; empty = 34 (7 dBZ, just
+               under the first colour, so the app's smooth interpolation fades edges naturally). Lossless:
+               lossy WebP flattens 4x4 blocks, which shows as square edges when zoomed in.
+      X_t.png  precipitation type at half resolution as rain/snow/ice weights in R/G/B (255 = that type),
+               so the app blends type boundaries smoothly too."""
+    q = np.where(np.isfinite(dbz), np.clip(np.rint((dbz + 10) * 2), 36, 255), 34).astype(np.uint8)
+    Image.fromarray(q, "L").save(path[:-4] + ".webp", lossless=True, quality=50, method=2)
+    # empty pixels take the type of the nearest precipitation, so no rain-coloured fringe appears around snow
+    t = np.clip(np.nan_to_num(ptype), 0, 2).astype(np.uint8)[::2, ::2]
+    e = q[::2, ::2] >= 40
+    if e.any() and not e.all():
+        from scipy.ndimage import distance_transform_edt
+        iy, ix = distance_transform_edt(~e, return_distances=False, return_indices=True)
+        t = t[iy, ix]
+    rgb = (np.arange(3)[None, None, :] == t[..., None]).astype(np.uint8) * 255
+    Image.fromarray(rgb, "RGB").save(path[:-4] + "_t.png", optimize=True)
+
+
+def value_files(name):
+    """The files save_vals writes for a frame listed as name (X.png)."""
+    return [name[:-4] + ".webp", name[:-4] + "_t.png"]
+
+
 def save_png(idx, path):
     img = Image.fromarray(idx, "P")
     img.putpalette(FLAT_PALETTE)
@@ -217,7 +243,7 @@ def build_hrrr(outdir, frames):
                 "u": pick(ue), "v": pick(ve), "t": pick(np.ma.filled(fields["TMP"].values, np.nan).ravel() - 273.15),
                 "apcp": pick(np.ma.filled(fields["APCP"].values, 0).ravel()) if "APCP" in fields else None, "mask": rmask}
         name = f"hrrr_{valid:%Y%m%d%H}.png"
-        save_png(colourize(dbz, ptype), os.path.join(outdir, name))
+        save_vals(dbz, ptype, os.path.join(outdir, name))
         frames.append({"t": int(valid.timestamp()), "src": "hrrr", "file": name})
         keep(int(valid.timestamp()), dbz, ptype, "hrrr")
         grbs.close()
@@ -271,7 +297,7 @@ def build_hrrr_subhourly(run, outdir, frames, lookup, tmp):
         near = min(hourly, key=lambda k: abs(k - t)) if hourly else None
         ptype = SHARP[near][1] if near else np.zeros(dbz.shape, np.uint8)
         name = f"hrrr_{dt.datetime.fromtimestamp(t, UTC):%Y%m%d%H%M}.png"
-        save_png(colourize(dbz, ptype), os.path.join(outdir, name))
+        save_vals(dbz, ptype, os.path.join(outdir, name))
         frames.append({"t": t, "src": "hrrr", "file": name})
         keep(t, dbz, ptype, "hrrr")
     log("HRRR 15-minute frames", len(got))
@@ -460,12 +486,12 @@ def build_ecmwf(outdir, frames, wide, hrrr_end):
         hole = in_detail if sharp or HRRR_WIDE_MASK is None else HRRR_WIDE_MASK
         dbz[hole] = np.nan
         wname = f"ecw_{valid:%Y%m%d%H}.png"
-        save_png(colourize(dbz, ptype), os.path.join(outdir, wname))
+        save_vals(dbz, ptype, os.path.join(outdir, wname))
         wide.append({"t": int(valid.timestamp()), "file": wname})
         if sharp:
             dbz, ptype = render(DETAIL, rate, code)
             name = f"ecmwf_{valid:%Y%m%d%H}.png"
-            save_png(colourize(dbz, ptype), os.path.join(outdir, name))
+            save_vals(dbz, ptype, os.path.join(outdir, name))
             frames.append({"t": int(valid.timestamp()), "src": "ecmwf", "file": name, "span": b - a})
             keep(int(valid.timestamp()), dbz, ptype, "ecmwf")
     log("ECMWF frames", sum(f["src"] == "ecmwf" for f in frames))
@@ -480,10 +506,13 @@ def carry_over(outdir, frames, wide, hrrr_end):
     old = SESSION.get(f"{site}/data/manifest.json", timeout=30).json()
     keep_f = [f for f in old.get("frames", []) if f.get("src") == "ecmwf" and f["t"] > hrrr_end.timestamp()]
     keep_w = [w for w in old.get("wide", []) if w["t"] >= (NOW - dt.timedelta(hours=2)).timestamp()]
-    for item in keep_f + keep_w:
-        r = SESSION.get(f"{site}/data/{item['file']}", timeout=60)
+    names = [n for item in keep_f + keep_w for n in (value_files(item["file"]) if old.get("fmt") == "values-v1" else [item["file"]])]
+    if old.get("fmt") != "values-v1":
+        return None                       # older colour images can't be mixed with value images
+    for n in names:
+        r = SESSION.get(f"{site}/data/{n}", timeout=60)
         r.raise_for_status()
-        with open(os.path.join(outdir, item["file"]), "wb") as f:
+        with open(os.path.join(outdir, n), "wb") as f:
             f.write(r.content)
     frames += keep_f
     wide += keep_w
@@ -528,7 +557,7 @@ def build_tweens(outdir, frames):
         for w, dbz, ptype in tweens(qa, pa, qb, pb, n):
             t = a + int(round(w * gap))
             name = f"{src}_{dt.datetime.fromtimestamp(t, UTC):%Y%m%d%H%M}_est.png"
-            save_png(colourize(dbz, ptype), os.path.join(outdir, name))
+            save_vals(dbz, ptype, os.path.join(outdir, name))
             frames.append({"t": t, "src": src, "file": name, "interp": True})
             made += 1
     log("in-between frames", made)
@@ -611,7 +640,7 @@ def build_nowcast(outdir):
     for t in ts:
         dbz, pt = real[t], near_pt(t)
         name = f"now_{dt.datetime.fromtimestamp(t, UTC):%Y%m%d%H%M}.png"
-        save_png(colourize(dbz, pt), os.path.join(outdir, name))
+        save_vals(dbz, pt, os.path.join(outdir, name))
         out.append({"t": t, "file": name})
         q[t] = (np.where(np.isfinite(dbz), np.clip(np.rint((dbz + 10) * 2), 1, 255), 0).astype(np.uint8), pt)
     for a, b in zip(ts, ts[1:]):
@@ -621,7 +650,7 @@ def build_nowcast(outdir):
         for w, dbz, pt in tweens(q[a][0], q[a][1], q[b][0], q[b][1], n):
             t = a + int(round(w * (b - a)))
             name = f"now_{dt.datetime.fromtimestamp(t, UTC):%Y%m%d%H%M}_est.png"
-            save_png(colourize(dbz, pt), os.path.join(outdir, name))
+            save_vals(dbz, pt, os.path.join(outdir, name))
             out.append({"t": t, "file": name, "interp": True})
     out.sort(key=lambda f: f["t"])
     log("nowcast frames", len(out), "real", len(real))
@@ -698,6 +727,7 @@ def nowcast_only(outdir):
     manifest["now"] = frames
     manifest.setdefault("runs", {})["now"] = run.isoformat()
     manifest["nowGenerated"] = int(NOW.timestamp())
+    manifest["nowFmt"] = "values-v1"
     with open(path, "w") as f:
         json.dump(manifest, f, separators=(",", ":"))
 
@@ -748,7 +778,8 @@ def main():
     manifest = {"generated": int(NOW.timestamp()), "bounds": DETAIL["bounds"], "size": [DETAIL["W"], DETAIL["H"]],
                 "wideBounds": WIDE["bounds"], "wideSize": [WIDE["W"], WIDE["H"]],
                 "runs": runs, "errors": errors, "frames": frames, "wide": wide,
-                "grid": {k: REG[k] for k in ("west", "south", "dx", "nx", "ny")}, "wx": wx, "now": now_frames}
+                "grid": {k: REG[k] for k in ("west", "south", "dx", "nx", "ny")}, "wx": wx, "now": now_frames,
+                "fmt": "values-v1", "nowFmt": "values-v1"}
     with open(os.path.join(outdir, "manifest.json"), "w") as f:
         json.dump(manifest, f, separators=(",", ":"))
     log("wrote", len(frames), "frames;", "errors:", errors or "none")

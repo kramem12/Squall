@@ -40,7 +40,7 @@ def radar_amount(png_bytes):
 
 def run(p, name, opts):
     log = {"tests": [], "console_errors": [], "page_errors": [], "failed_requests": [], "steps": [], "flicker": {}}
-    browser = p.chromium.launch()
+    browser = p.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])   # WebGL2 without a GPU
     ctx = browser.new_context(timezone_id="America/New_York", locale="en-US",
                               geolocation={"latitude": 42.33, "longitude": -83.05}, permissions=["geolocation"], **opts)
     page = ctx.new_page()
@@ -97,6 +97,25 @@ def run(p, name, opts):
         if text("#pi").strip() != "▶":
             click("#play")                     # pause again
 
+    def drag_flicker(label, jump, seconds=5):
+        """Drag the slider the way a finger does (input events every 30 ms, `jump` frames each) while
+        sampling the screen; a big drop between samples means a blank or dim frame showed."""
+        if text("#pi").strip() != "▶":
+            click("#play")
+        js(f"""() => {{ const s = document.querySelector('#scrub'); let d = 1; window._drag = setInterval(() => {{
+              let v = +s.value + d * {jump}; if (v > +s.max || v < 0) {{ d = -d; v = +s.value + d * {jump}; }}
+              s.value = v; s.dispatchEvent(new Event('input')); }}, 30); }}""")
+        vals, labels, t0 = [], [], time.time()
+        clip = {"x": 0, "y": 0, "width": opts["viewport"]["width"] - 60, "height": opts["viewport"]["height"] - 330}
+        while time.time() - t0 < seconds:
+            labels.append(text("#ptime")); vals.append(radar_amount(page.screenshot(clip=clip)))
+        js("() => clearInterval(window._drag)")
+        v = np.array(vals)
+        drops = [(v[i] - v[i + 1]) / v[i] if v[i] > 0.002 else 0 for i in range(len(v) - 1)]
+        log["flicker"][label + "_drops"] = [f"{labels[i]} -> {labels[i + 1]}: -{d:.0%}" for i, d in enumerate(drops) if d > 0.3]
+        log["flicker"][label] = {"samples": len(v), "mean_radar": round(float(v.mean()), 4),
+                                 "worst_drop": round(max(drops), 3) if drops else 0.0, "flash_like": int(sum(d > 0.5 for d in drops))}
+
     page.goto(SITE + f"?check={int(time.time())}", wait_until="load", timeout=60000)
     page.wait_for_timeout(9000)
     shot("start")
@@ -116,6 +135,11 @@ def run(p, name, opts):
     shot("6hr-future")
     test("6 hr: radar colour key shown", lambda: (visible("#model .rkey"), text("#model")))
     flicker("6hr")
+    drag_flicker("6hr_drag", 1)
+    drag_flicker("6hr_fling", 7)
+    test("6 hr: dragging the slider never blanks the radar",
+         lambda: (log["flicker"]["6hr_drag"]["flash_like"] + log["flicker"]["6hr_fling"]["flash_like"] == 0,
+                  f'drag {log["flicker"]["6hr_drag"]} fling {log["flicker"]["6hr_fling"]}'))
 
     # ---- 7 days
     click('[data-pf="week"]'); page.wait_for_timeout(9000)
@@ -129,6 +153,28 @@ def run(p, name, opts):
     scrub_to(0.12); shot("7day-hrrr", 3)
     scrub_to(0.7); shot("7day-ecmwf", 3)
     flicker("7day")
+    test("7 days: radar drawn by the graphics chip (WebGL2)", lambda: (js("() => !!(window.squall && squall.RV.ok)"), js("() => window.squall ? 'RV.ok=' + squall.RV.ok : 'no handle'")))
+
+    scrub_to(0.1); page.wait_for_timeout(1500)
+    drag_flicker("7day_drag", 1)        # slow drag through neighbouring frames
+    drag_flicker("7day_fling", 9)       # fast fling: frames not loaded yet; the old one must stay on screen
+    test("7 days: dragging the slider never blanks the radar",
+         lambda: (log["flicker"]["7day_drag"]["flash_like"] + log["flicker"]["7day_fling"]["flash_like"] == 0,
+                  f'drag {log["flicker"]["7day_drag"]} fling {log["flicker"]["7day_fling"]}'))
+
+    # zoomed in to town level over the heaviest precipitation on screen: edges should be smooth, not blocky
+    scrub_to(0.12); page.wait_for_timeout(3000)
+    img = np.asarray(Image.open(io.BytesIO(page.screenshot())).convert("RGB")).astype(np.int16)
+    h, w = img.shape[:2]
+    sat = (img.max(-1) - img.min(-1))[: h - 330, : w - 60]
+    ys, xs = np.nonzero(sat > 90)
+    if len(xs):
+        cx, cy = int(np.median(xs)), int(np.median(ys))
+        for z in (9, 11):
+            js(f"() => squall.map.setZoomAround([{cx}, {cy}], {z}, {{ animate: false }})")
+            shot(f"7day-zoom{z}", 3)
+        log["steps"].append(f"zoom target {cx},{cy}")
+        js("() => squall.map.setZoom(5, { animate: false })"); page.wait_for_timeout(1500)
 
     # ---- buttons, keys and legend
     click("#qTemp"); page.wait_for_timeout(5000)

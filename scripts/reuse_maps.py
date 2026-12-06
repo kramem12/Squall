@@ -19,9 +19,12 @@ s = requests.Session()
 r = s.get(f"{site}/data/manifest.json", timeout=30)
 r.raise_for_status()
 manifest = r.json()
-files = [f["file"] for f in manifest.get("frames", [])] + [w["file"] for w in manifest.get("wide", [])]
-files += [x for w in manifest.get("wx", []) for x in (w["wind"], w["acc"])]
-files += [n["file"] for n in manifest.get("now", [])]      # kept as a fallback if the hourly 6-hour update fails
+vals = manifest.get("fmt") == "values-v1"           # radar frames stored as values: X.webp + X_t.png
+radar = [f["file"] for f in manifest.get("frames", [])] + [w["file"] for w in manifest.get("wide", [])]
+WX_FILES = [x for w in manifest.get("wx", []) for x in (w["wind"], w["acc"])]
+radar += [n["file"] for n in manifest.get("now", [])]      # kept as a fallback if the hourly 6-hour update fails
+files = [x for n in radar for x in ((n[:-4] + ".webp", n[:-4] + "_t.png") if vals else (n,))]
+files += WX_FILES
 if len(files) < 10:
     sys.exit("published site has too few maps to reuse")
 

@@ -272,12 +272,196 @@ const FUTURE = Array.from({ length: 25 }, (_, i) => i * 15).map((m) => m === 0 ?
   ({ label: m < 60 ? `+${m} min` : m % 60 ? `+${Math.floor(m / 60)} h ${m % 60} m` : `+${m / 60} hr`, t: m, fut: true, layer: tile(`hrrr::REFD-F${String(m).padStart(4, '0')}-0`, 'Future radar: NOAA HRRR via IEM') }));
 const SAT = [{ label: 'Satellite', t: 0, layer: tile('goes-ir-4km-900913', 'Satellite: NOAA GOES via IEM') }];
 let frames = PAST, frame = PAST.length - 1, playing = true, timer = null;
+let scrubbing = false;                    // dragging the slider: swap frames instantly (no fades to pile up)
 const allFrames = [...PAST, ...FUTURE.slice(1), ...SAT];
 // "6 hr": the last 50 minutes of real radar, then the next 6 hours. The future part is our own HRRR frames
 // every 5 minutes (real 15-minute data + estimated frames between), or Iowa State's 15-minute tiles as a fallback.
 const NOWF = [...PAST, ...FUTURE.slice(1)];
 const NOW_I = PAST.length - 1;
 function clock(t) { return new Date(Date.now() + t * 60000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
+// ---- built radar drawn by the graphics chip. The build publishes radar strength (dBZ) and type, not
+// colours; the shader blends values between data points and colours every screen pixel, so storm edges
+// stay smooth and sharp at any zoom, and frames morph into each other with no blank or dim moment.
+const RV = (() => {
+  const SCALES = [   // same colours and steps as the build (scripts/build_forecast.py)
+    [[10, '#a6e3a0'], [15, '#6fd16a'], [20, '#38b83c'], [25, '#169a26'], [30, '#0b7a1d'], [35, '#f2e41d'], [40, '#f5bd12'], [45, '#f58c0f'], [50, '#ee4b10'], [55, '#d3141c'], [60, '#a10a18'], [65, '#ff3ad8'], [70, '#b52ad6'], [75, '#ffffff']],
+    [[10, '#b8e3ff'], [15, '#8ccaff'], [20, '#5aa9ff'], [25, '#3381f5'], [30, '#1c5bd9'], [35, '#0f3aa8']],
+    [[10, '#ffc2ea'], [20, '#ff8fd6'], [30, '#ff52bd'], [40, '#d81b98']]];
+  const PAL = new Uint8Array(256 * 3 * 4);            // row = type (rain, snow, ice), column = value code
+  SCALES.forEach((sc, r) => { for (let c = 1; c < 256; c++) { const dbz = c / 2 - 10; let k = -1; sc.forEach(([t], i) => { if (dbz >= t) k = i; });
+    if (k < 0) continue; const h = sc[k][1], o = (r * 256 + c) * 4; PAL[o] = parseInt(h.slice(1, 3), 16); PAL[o + 1] = parseInt(h.slice(3, 5), 16); PAL[o + 2] = parseInt(h.slice(5, 7), 16); PAL[o + 3] = 255; } });
+  const ALPHA = 205 / 255;
+  const urls = (u) => { const [p, q] = u.split('?'), b = p.replace(/\.png$/, ''); return [`${b}.webp?${q || ''}`, `${b}_t.png?${q || ''}`]; };
+  const parts = (f) => [f.wide ? f.wide.url : null, f.url];      // wide North America map first, sharp map on top
+  const cv = document.createElement('canvas'); cv.className = 'rvcv leaflet-zoom-animated';
+  cv.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;transform-origin:0 0';
+  let gl = null, prog = null, buf = null, palTex = null, zero = null, U = {};
+  const cache = new Map();                            // url -> { tex, ready, err }
+  let A = null, B = null, mix = 1, t0 = 0, dur = 0, want = null, raf = 0, drawn = null;
+  const VS = `#version 300 es
+in vec2 p; in vec2 uv; out vec2 v; void main(){ v = uv; gl_Position = vec4(p, 0., 1.); }`;
+  const FS = `#version 300 es
+precision highp float; precision highp int;
+uniform sampler2D va, ta, vb, tb, pal; uniform float m, alpha; uniform int has;
+in vec2 v; out vec4 o;
+// smooth (Catmull-Rom) interpolation of the radar values from 9 filtered reads: passes through every data
+// point but bends smoothly between them, so storm edges and colour bands are curves at any zoom
+float cr(sampler2D s) {
+  vec2 n = vec2(textureSize(s, 0)), p = v * n, t1 = floor(p - .5) + .5, f = p - t1;
+  vec2 w0 = f * (-.5 + f * (1. - .5 * f)), w1 = 1. + f * f * (-2.5 + 1.5 * f), w2 = f * (.5 + f * (2. - 1.5 * f)), w3 = f * f * (-.5 + .5 * f);
+  vec2 w12 = w1 + w2, t0 = (t1 - 1.) / n, t3 = (t1 + 2.) / n, t12 = (t1 + w2 / w12) / n;
+  float r = texture(s, vec2(t0.x, t0.y)).r * w0.x * w0.y + texture(s, vec2(t12.x, t0.y)).r * w12.x * w0.y + texture(s, vec2(t3.x, t0.y)).r * w3.x * w0.y
+          + texture(s, vec2(t0.x, t12.y)).r * w0.x * w12.y + texture(s, vec2(t12.x, t12.y)).r * w12.x * w12.y + texture(s, vec2(t3.x, t12.y)).r * w3.x * w12.y
+          + texture(s, vec2(t0.x, t3.y)).r * w0.x * w3.y + texture(s, vec2(t12.x, t3.y)).r * w12.x * w3.y + texture(s, vec2(t3.x, t3.y)).r * w3.x * w3.y;
+  return r * 255.;
+}
+void main() {
+  float a = 0., b = 0., val, al = alpha; vec3 wa = vec3(1, 0, 0), wb = wa, w;
+  if ((has & 1) != 0) { a = cr(va); wa = texture(ta, v).rgb; }     // type weights: hardware-blended rain/snow/ice
+  if ((has & 2) != 0) { b = cr(vb); wb = texture(tb, v).rgb; }
+  if (has == 3) { val = mix(a, b, m); w = mix(wa, wb, m); }
+  else if (has == 1) { val = a; w = wa; al *= 1. - m; } else { val = b; w = wb; al *= m; }
+  val += .5;   // values come in half-dBZ steps: put colour edges midway between steps, not along flat runs of equal values
+  if (val < 40. || al <= 0.) discard;
+  int r = w.y > w.x && w.y >= w.z ? 1 : w.z > w.x && w.z > w.y ? 2 : 0;
+  vec4 c = texelFetch(pal, ivec2(int(clamp(val, 0., 255.)), r), 0); c.a *= al;
+  o = vec4(c.rgb * c.a, c.a);
+}`;
+  function init() {
+    gl = cv.getContext('webgl2', { premultipliedAlpha: true, alpha: true, antialias: false, depth: false, stencil: false });
+    if (!gl) return false;
+    const sh = (t, s) => { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x; };
+    prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+    gl.useProgram(prog);
+    ['va', 'ta', 'vb', 'tb', 'pal', 'm', 'alpha', 'has'].forEach((k) => U[k] = gl.getUniformLocation(prog, k));
+    [['va', 0], ['ta', 1], ['vb', 2], ['tb', 3], ['pal', 4]].forEach(([k, i]) => gl.uniform1i(U[k], i));
+    buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    const P = gl.getAttribLocation(prog, 'p'), T = gl.getAttribLocation(prog, 'uv');
+    gl.enableVertexAttribArray(P); gl.vertexAttribPointer(P, 2, gl.FLOAT, false, 16, 0);
+    gl.enableVertexAttribArray(T); gl.vertexAttribPointer(T, 2, gl.FLOAT, false, 16, 8);
+    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    const mk = (w, h, fmt, ifmt, data, lin) => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+      [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER].forEach((p) => gl.texParameteri(gl.TEXTURE_2D, p, lin ? gl.LINEAR : gl.NEAREST));
+      [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach((p) => gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE));
+      gl.texImage2D(gl.TEXTURE_2D, 0, ifmt, w, h, 0, fmt, gl.UNSIGNED_BYTE, data); return t; };
+    palTex = mk(256, 3, gl.RGBA, gl.RGBA8, PAL);
+    zero = [mk(1, 1, gl.RED, gl.R8, new Uint8Array([34])), mk(1, 1, gl.RGBA, gl.RGBA8, new Uint8Array([255, 0, 0, 255]))];   // "no radar here"
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    return true;
+  }
+  let ok = false;
+  try { ok = init(); } catch (e) { console.warn('radar renderer', e); ok = false; }
+  cv.addEventListener('webglcontextlost', (e) => { e.preventDefault(); cache.clear(); }, false);
+  cv.addEventListener('webglcontextrestored', () => { try { init(); } catch { } [A, B].filter(Boolean).forEach((f) => frameUrls(f).forEach(load)); draw(); }, false);
+  function load(u) {
+    let e = cache.get(u); if (e) return e;
+    const isType = /_t\.png/.test(u);
+    e = { tex: null, ready: false, err: false }; cache.set(u, e);
+    const img = new Image(); img.decoding = 'async'; img.src = u;
+    img.decode().then(() => {
+      if (cache.get(u) !== e || !gl || gl.isContextLost()) return;
+      e.tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, e.tex);
+      [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER].forEach((p) => gl.texParameteri(gl.TEXTURE_2D, p, gl.LINEAR));
+      [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach((p) => gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE));
+      if (isType) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img);
+      else gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, gl.RED, gl.UNSIGNED_BYTE, img);
+      e.ready = true; tick();
+    }).catch(() => { e.err = true; e.ready = true; tick(); });
+    return e;
+  }
+  const frameUrls = (f) => parts(f).filter(Boolean).flatMap(urls);
+  const isReady = (f) => !f || frameUrls(f).every((u) => { const e = cache.get(u); return e && e.ready; });
+  function tick() {                                    // a texture arrived: start the waiting transition
+    if (want && isReady(want.f)) { const w = want; want = null; begin(w.f, w.ms); } else draw();
+    RV.onready && RV.onready();
+  }
+  function begin(f, ms) {
+    if (f === B) return;
+    if (B && mix < 1 && A && mix < 0.5) { /* keep A: the new frame takes over from what's mostly on screen */ } else A = B;
+    B = f; mix = ms > 0 ? 0 : 1; dur = ms; t0 = performance.now();
+    if (A === B) A = null;
+    animate();
+  }
+  function animate() {
+    cancelAnimationFrame(raf);
+    const step = () => { mix = dur > 0 ? Math.min(1, (performance.now() - t0) / dur) : 1; draw(); if (mix < 1) raf = requestAnimationFrame(step); else { A = null; draw(); } };
+    step();
+  }
+  let view = null;
+  function draw() {
+    if (!ok || !gl || gl.isContextLost() || !RV.map) return;
+    const m = RV.map, sz = m.getSize(), dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = Math.round(sz.x * dpr), H = Math.round(sz.y * dpr);
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; cv.style.width = sz.x + 'px'; cv.style.height = sz.y + 'px'; }
+    L.DomUtil.setPosition(cv, m.containerPointToLayerPoint([0, 0]));
+    view = { bounds: L.latLngBounds(m.containerPointToLatLng([0, 0]), m.containerPointToLatLng(sz)), zoom: m.getZoom() };
+    gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    drawn = mix >= 1 ? B : null;
+    if (!A && !B) return;
+    gl.useProgram(prog); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.uniform1f(U.m, A ? mix : 1); gl.uniform1f(U.alpha, ALPHA * RV.opacity);
+    gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, palTex);
+    [0, 1].forEach((layer) => {
+      const ua = A && parts(A)[layer], ub = B && parts(B)[layer];
+      if (!ua && !ub) return;
+      const bnd = layer === 0 ? (ub ? B.wide.bounds : A.wide.bounds) : (ub ? B.bounds : A.bounds);
+      const nw = m.latLngToContainerPoint(bnd.getNorthWest()), se = m.latLngToContainerPoint(bnd.getSouthEast());
+      const X = (x) => x / sz.x * 2 - 1, Y = (y) => 1 - y / sz.y * 2;
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([X(nw.x), Y(nw.y), 0, 0, X(se.x), Y(nw.y), 1, 0, X(nw.x), Y(se.y), 0, 1, X(se.x), Y(se.y), 1, 1]), gl.DYNAMIC_DRAW);
+      const tex = (u, k) => { const e = u && cache.get(urls(u)[k]); return e && e.tex || zero[k]; };
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex(ua, 0));
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tex(ua, 1));
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, tex(ub, 0));
+      gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, tex(ub, 1));
+      gl.uniform1i(U.has, (ua ? 1 : 0) | (ub ? 2 : 0));
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    });
+  }
+  const RV = {
+    ok, opacity: 1, map: null, cv, pal: PAL,
+    attach(m) {
+      if (!ok || RV.map) return; RV.map = m; m.getPane('wx').appendChild(cv);
+      m.on('move zoom viewreset resize moveend zoomend', draw);
+      m.on('zoomanim', (e) => { if (!view) return; const scale = m.getZoomScale(e.zoom, view.zoom), off = m._latLngBoundsToNewLayerBounds(view.bounds, e.zoom, e.center).min; L.DomUtil.setTransform(cv, off, scale); });
+    },
+    // keep these frames' maps loaded (plus what's on screen and what's wanted); free the rest
+    preload(list) {
+      if (!ok) return;
+      const keep = new Set([...list, A, B, want && want.f].filter(Boolean).flatMap(frameUrls));
+      list.forEach((f) => frameUrls(f).forEach(load));
+      cache.forEach((e, u) => { if (!keep.has(u)) { if (e.tex && gl) gl.deleteTexture(e.tex); cache.delete(u); } });
+    },
+    ready: (f) => ok && isReady(f),
+    // show frame f (or nothing), blending from what's on screen over ms; waits, showing the old frame, until f has loaded
+    show(f, ms) {
+      if (!ok) return;
+      if (f) frameUrls(f).forEach(load);
+      if (isReady(f)) { want = null; begin(f, ms); } else want = { f, ms };
+    },
+    showing: (f) => drawn === f || (B === f && !!f),
+    draw, urls,
+  };
+  return RV;
+})();
+// without WebGL2, colour the value maps on the CPU instead (slower, but the same picture)
+async function cpuColour(url) {
+  const [vu, tu] = RV.urls(url);
+  const get = (u) => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = u; });
+  const [vi, ti] = await Promise.all([get(vu), get(tu)]);
+  const px = (img) => { const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0); return x.getImageData(0, 0, c.width, c.height); };
+  const v = px(vi), t = px(ti), out = new ImageData(v.width, v.height), d = out.data;
+  const row = (r) => r * 256;
+  for (let y = 0; y < v.height; y++) for (let x = 0; x < v.width; x++) {
+    const i = (y * v.width + x) * 4, c = v.data[i]; if (c < 40) continue;
+    const j = ((Math.min(t.height - 1, y >> 1)) * t.width + Math.min(t.width - 1, x >> 1)) * 4, r = t.data[j + 1] > t.data[j] && t.data[j + 1] >= t.data[j + 2] ? 1 : t.data[j + 2] > t.data[j] ? 2 : 0;
+    const o = (row(r) + c) * 4; d[i] = RV.pal[o]; d[i + 1] = RV.pal[o + 1]; d[i + 2] = RV.pal[o + 2]; d[i + 3] = RV.pal[o + 3] ? 205 : 0;
+  }
+  const c = document.createElement('canvas'); c.width = v.width; c.height = v.height; c.getContext('2d').putImageData(out, 0, 0);
+  return new Promise((res) => c.toBlob((b) => res(URL.createObjectURL(b)), 'image/png'));
+}
+RV.attach(map); window.squall = { map, RV };   // handles for the site check
 // ---- frame display: preload a few frames ahead, fade the new frame in on top of the old one
 // (which stays fully visible underneath, so the radar never dims or flashes), then hide the old one.
 let visible = new Set();
@@ -286,16 +470,33 @@ function cut(l) {                         // hide instantly, without the fade
   const el = layerEl(l); if (el) el.style.transition = 'none';
   l.setOpacity(0); if (el) { void el.offsetWidth; el.style.transition = ''; }
 }
+// The old frame stays fully visible underneath until the new one has actually loaded and faded in,
+// so dragging the slider faster than frames download never shows a blank map.
+let leaving = new Set(), presentGen = 0;
+const layerReady = (l) => l._ok !== false && (!l._tiles || !l._loading);
 function present(layers) {
   layers.forEach((x) => { x.l.setOpacity(x.op); if (x.l.bringToFront) x.l.bringToFront(); });
-  const now = layers.map((x) => x.l), old = [...visible].filter((l) => !now.includes(l));
+  const now = layers.map((x) => x.l);
+  visible.forEach((l) => { if (!now.includes(l)) leaving.add(l); });
+  now.forEach((l) => leaving.delete(l));
   visible = new Set(now);
+  const gen = ++presentGen, start = Date.now();
   const ms = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--fade')) || 0;
-  setTimeout(() => old.forEach((l) => { if (!visible.has(l)) cut(l); }), ms + 40);
+  const f = frames[frame];
+  const check = () => {
+    if (gen !== presentGen) return;                  // a newer frame took over; it will clear up
+    const ready = now.every(layerReady) && (!(f && f.built && f.vals && RV.ok) || RV.showing(f));
+    if (!ready && Date.now() - start < 4000) { setTimeout(check, 50); return; }
+    setTimeout(() => { if (gen !== presentGen) return;
+      leaving.forEach((l) => { if (!visible.has(l)) { cut(l); if (l._prune) { map.removeLayer(l); l._prune = false; } } }); leaving.clear();
+      if (!(f && f.built && f.vals)) RV.show(null, 0); }, ms + 40);
+  };
+  check();
 }
 function frameReady(i) {
   const f = frames[i]; if (!f) return true;
   if (f.layer) return map.hasLayer(f.layer) && f.layer._ok !== false;
+  if (f.built && f.vals && RV.ok) return RV.ready(f);
   if (f.built) { const l = fLayers.get(f.url); return !!(l && l._ok); }
   return true;
 }
@@ -304,7 +505,8 @@ function showFrame() {
   allFrames.forEach((f) => {
     const on = frames.includes(f) && (near.has(f) || frames === SAT);
     if (on && !map.hasLayer(f.layer)) { f.layer.setOpacity(0); f.layer.addTo(map); }
-    if (!on && map.hasLayer(f.layer)) { map.removeLayer(f.layer); visible.delete(f.layer); }
+    if (on) f.layer._prune = false;
+    if (!on && map.hasLayer(f.layer)) { if (visible.has(f.layer) || leaving.has(f.layer)) f.layer._prune = true; else map.removeLayer(f.layer); }
   });
   const f = frames[frame];
   const shownNow = [];
@@ -336,7 +538,7 @@ function setLayer() {
   allFrames.forEach((f) => map.removeLayer(f.layer));
   clearInterval(timer);
   const radar = state.layer === 'radar', week = radar && state.mode === 'week';
-  wLayers.forEach((l) => map.removeLayer(l)); fLayers.forEach((l) => map.removeLayer(l));
+  wLayers.forEach((l) => map.removeLayer(l)); fLayers.forEach((l) => { map.removeLayer(l); if (l._blob) URL.revokeObjectURL(l._blob); }); fLayers.clear(); visible.clear(); leaving.clear(); scrubbing = false;
   if (week && (!MODEL.length || MODEL[0].time * 1000 < Date.now() - 90 * 60000)) {
     MODEL.length = 0; frames = []; drawModel();
     $('#ptime').textContent = 'Loading 7 days…'; $('#ticks').style.display = 'none';
@@ -344,6 +546,7 @@ function setLayer() {
     return;
   }
   frames = state.layer === 'sat' ? SAT : radar ? (week ? MODEL : NOWF) : [];
+  if (!radar) RV.show(null, 0);
   $('#pf').style.display = radar ? 'flex' : 'none';
   $('#play').style.visibility = frames.length ? 'visible' : 'hidden';
   $('#ticks').style.display = frames.length > 1 ? 'flex' : 'none';
@@ -359,10 +562,16 @@ function setLayer() {
     const sc = $('#scrub');
     const pause = () => { if (playing) { playing = false; clearInterval(timer); $('#pi').textContent = '▶'; } };
     sc.addEventListener('pointerdown', pause); sc.addEventListener('touchstart', pause, { passive: true });
-    sc.oninput = () => { pause(); document.documentElement.style.setProperty('--fade', '120ms'); frame = +sc.value; showFrame(); };
+    sc.oninput = () => { pause(); scrubbing = true; document.documentElement.style.setProperty('--fade', '120ms'); frame = +sc.value; showFrame(); };
     ['pointerdown', 'touchstart', 'mousedown', 'dblclick', 'wheel'].forEach((ev) => sc.addEventListener(ev, (e) => e.stopPropagation(), { passive: true }));
   } else $('#ticks').innerHTML = '';
   $('#play').querySelector('#pi').style.display = frames.length > 1 ? '' : 'none';
+  startTimer();
+  showFrame();
+}
+function startTimer() {
+  clearInterval(timer);
+  const week = state.layer === 'radar' && state.mode === 'week';
   if (playing && frames.length > 1) {
     const step = week ? 240 : 200;     // frames every 5 minutes (6 hr) or 15 minutes (7 days)
     document.documentElement.style.setProperty('--fade', `${Math.round(step * 0.8)}ms`);
@@ -371,10 +580,9 @@ function setLayer() {
       if (frame === frames.length - 1 && hold++ < 6) return;      // pause on the last frame, then loop
       const next = (frame + 1) % frames.length;
       if (!frameReady(next) && wait++ < 10) return;              // don't show a frame that hasn't loaded yet
-      hold = 0; wait = 0; frame = next; showFrame();
+      hold = 0; wait = 0; frame = next; scrubbing = false; showFrame();
     }, step);
   }
-  showFrame();
 }
 document.querySelectorAll('[data-pf]').forEach((b) => b.onclick = () => {
   state.mode = b.dataset.pf; store.set('mode', state.mode); document.querySelectorAll('[data-pf]').forEach((x) => x.classList.toggle('on', x === b));
@@ -383,10 +591,11 @@ document.querySelectorAll('[data-pf]').forEach((b) => b.onclick = () => {
 document.addEventListener('keydown', (e) => {
   if (frames.length < 2 || /INPUT|TEXTAREA/.test(e.target.tagName) && e.target.id !== 'scrub') return;
   if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); playing = false; clearInterval(timer); $('#pi').textContent = '▶';
-    frame = (frame + (e.key === 'ArrowRight' ? 1 : -1) + frames.length) % frames.length; showFrame(); }
+    frame = (frame + (e.key === 'ArrowRight' ? 1 : -1) + frames.length) % frames.length; scrubbing = true; showFrame(); }
   if (e.key === ' ' && e.target === document.body) { e.preventDefault(); $('#play').click(); }
 });
-$('#play').onclick = () => { playing = !playing; $('#pi').textContent = playing ? '❚❚' : '▶'; setLayer(); };
+$('#play').onclick = () => { playing = !playing; $('#pi').textContent = playing ? '❚❚' : '▶';   // no reload of the maps, so nothing blinks
+  if (!frames.length) setLayer(); else startTimer(); };
 setInterval(() => { stamp = Date.now(); allFrames.forEach((f) => map.hasLayer(f.layer) && f.layer.redraw()); }, 5 * 60 * 1000);
 
 // ---------- 7-day precipitation from the forecast model (Open-Meteo grid, drawn like radar) ----------
@@ -498,7 +707,7 @@ async function prepareWeek() {
     const wideFor = (t) => { let best = null; wide.forEach((w) => { if (Math.abs(w.t - t) <= 5400 && (!best || Math.abs(w.t - t) < Math.abs(best.t - t))) best = w; });
       return best && wb ? { url: `data/${best.file}?v=${m.generated}`, bounds: wb } : null; };
     const list = m.frames.map((f) => { const h = Math.round((f.t * 1000 - Date.now()) / 3600000);
-      return { built: true, time: f.t, src: f.src, span: f.span || 1, interp: !!f.interp, url: `data/${f.file}?v=${m.generated}`, bounds, wide: wideFor(f.t),   // ?v= so each new batch is never served from cache
+      return { built: true, vals: m.fmt === 'values-v1', time: f.t, src: f.src, span: f.span || 1, interp: !!f.interp, url: `data/${f.file}?v=${m.generated}`, bounds, wide: wideFor(f.t),   // ?v= so each new batch is never served from cache
         label: h <= 0 ? 'Now' : h < 48 ? `+${h} h` : `+${(h / 24).toFixed(1)} d` }; });
     list[list.length - 1].label = `+${Math.round((list[list.length - 1].time * 1000 - Date.now()) / 86400000)} days`;
     MODEL.splice(0, MODEL.length, ...list);
@@ -508,17 +717,33 @@ async function prepareWeek() {
   frame = 0;
 }
 function showBuilt() {
-  // current frame, the one before (fading out) and the next three, each as a sharp map over the lower 48
-  // and (7 days) a wider North America map underneath. Returns the current frame's layers.
+  // current frame, the one before (fading out) and the next few. Value maps are drawn by the graphics
+  // chip (RV); older colour maps, or phones without WebGL2, use image layers. Returns the image layers to show.
   const on = frames === MODEL || frames === NOWF, cur = on ? frames[frame] : null, imgs = [];
-  if (on) [-1, 0, 1, 2, 3].forEach((k) => { const f = frames[(frame + k + frames.length) % frames.length]; if (!f || !f.built) return;
-    imgs.push({ url: f.url, bounds: f.bounds, on: f === cur, z: 2, attr: f.src === 'hrrr' ? 'Forecast radar: NOAA HRRR' : 'Forecast precipitation: ECMWF (CC BY 4.0)' });
-    if (f.wide) imgs.push({ url: f.wide.url, bounds: f.wide.bounds, on: f === cur, z: 1, attr: 'Forecast precipitation: ECMWF (CC BY 4.0)' }); });
-  fLayers.forEach((l, url) => { if (!imgs.some((i) => i.url === url)) { map.removeLayer(l); fLayers.delete(url); visible.delete(l); } });   // keep memory small on phones
+  const near = on ? [-1, 0, 1, 2, 3, 4, 5].map((k) => frames[(frame + k + frames.length) % frames.length]).filter((f) => f && f.built) : [];
+  const gpu = near.filter((f) => f.vals && RV.ok);
+  const rop = Math.min(1, state.set.opacity + 0.25); if (RV.opacity !== rop) { RV.opacity = rop; RV.draw(); }
+  // credit the forecast models while the graphics chip draws them (Leaflet only credits its own layers)
+  const credit = RV.ok && cur && cur.built && cur.vals ? (cur.src === 'hrrr' ? 'Forecast radar: NOAA HRRR' : 'Forecast precipitation: ECMWF (CC BY 4.0)') : '';
+  if (credit !== showBuilt.credit) { if (showBuilt.credit) map.attributionControl.removeAttribution(showBuilt.credit); if (credit) map.attributionControl.addAttribution(credit); showBuilt.credit = credit; }
+  if (RV.ok) {
+    RV.preload(gpu);
+    const ms = scrubbing ? 0 : parseInt(getComputedStyle(document.documentElement).getPropertyValue('--fade')) || 0;
+    if (cur && cur.built && cur.vals) RV.show(cur, ms);
+    else if (!(frames[frame] && frames[frame].layer)) RV.show(null, ms);   // a live-radar frame: hidden by present() once its tiles are in
+  }
+  near.filter((f) => !(f.vals && RV.ok)).slice(0, 5).forEach((f) => {
+    imgs.push({ url: f.url, vals: f.vals, bounds: f.bounds, on: f === cur, z: 2, attr: f.src === 'hrrr' ? 'Forecast radar: NOAA HRRR' : 'Forecast precipitation: ECMWF (CC BY 4.0)' });
+    if (f.wide) imgs.push({ url: f.wide.url, vals: f.vals, bounds: f.wide.bounds, on: f === cur, z: 1, attr: 'Forecast precipitation: ECMWF (CC BY 4.0)' }); });
+  fLayers.forEach((l, url) => { if (!imgs.some((i) => i.url === url) && !visible.has(l) && !leaving.has(l)) { map.removeLayer(l); fLayers.delete(url); if (l._blob) URL.revokeObjectURL(l._blob); } });   // keep memory small on phones
   imgs.forEach((i) => {
     if (!fLayers.has(i.url)) {
-      const l = L.imageOverlay(i.url, i.bounds, { pane: 'wx', className: 'fade', opacity: 0, interactive: false, zIndex: i.z, attribution: i.attr });
-      l.on('load', () => { l._ok = true; }); fLayers.set(i.url, l.addTo(map));
+      const blank = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
+      const l = L.imageOverlay(i.vals ? blank : i.url, i.bounds, { pane: 'wx', className: 'fade', opacity: 0, interactive: false, zIndex: i.z, attribution: i.attr });
+      l._ok = false;
+      if (i.vals) cpuColour(i.url).then((b) => { l._blob = b; l.once('load', () => { l._ok = true; }); l.setUrl(b); }).catch(() => { l._ok = true; });
+      else l.on('load', () => { l._ok = true; });
+      fLayers.set(i.url, l.addTo(map));
     }
   });
   const op = Math.min(1, state.set.opacity + 0.25);
@@ -532,7 +757,7 @@ function setNowFrames(m) {
   if (fut.length >= 12) {
     const bounds = L.latLngBounds(m.bounds), v = m.nowGenerated || m.generated;
     fut.forEach((f) => { const mins = Math.max(5, Math.round((f.t * 1000 - Date.now()) / 300000) * 5);
-      NOWF.push({ built: true, fut: true, time: f.t, interp: !!f.interp, src: 'hrrr', url: `data/${f.file}?v=${v}`, bounds,
+      NOWF.push({ built: true, vals: m.nowFmt === 'values-v1', fut: true, time: f.t, interp: !!f.interp, src: 'hrrr', url: `data/${f.file}?v=${v}`, bounds,
         label: mins < 60 ? `+${mins} min` : `+${Math.floor(mins / 60)} h ${mins % 60} m` }); });
     NOWF[NOWF.length - 1].label = `+${Math.round((fut[fut.length - 1].t * 1000 - Date.now()) / 3600000)} hr`;
   } else NOWF.push(...FUTURE.slice(1));
