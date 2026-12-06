@@ -1020,18 +1020,25 @@ function rainKey() {
   return `<div class="u">${m ? 'mm' : 'in'}</div><div class="k" style="--h:${H}px"><div class="bar" style="background:linear-gradient(${stops.join(',')})"></div>${labs}</div>`;
 }
 // Crisp state and national borders on top of the shading (and radar) while temperatures or
-// rain totals are on, so you can tell where you are. US states from the us-atlas dataset.
+// rain totals are on, so you can tell where you are. US states, Canadian provinces and Mexican states.
 let borderLayer = null, borderLoading = false;
 async function showBorders(on) {
   if (!on) { if (borderLayer) map.removeLayer(borderLayer); return; }
   if (!borderLayer && !borderLoading && window.topojson) {
     borderLoading = true;
     try {
-      const us = await getJSON('https://cdn.jsdelivr.net/npm/us-atlas@3.0.1/states-10m.json');
+      // US states (us-atlas) and Canadian provinces / Mexican states (Natural Earth 1:50m admin-1 lines)
+      const [us, ne] = await Promise.all([getJSON('https://cdn.jsdelivr.net/npm/us-atlas@3.0.1/states-10m.json'),
+        getJSON('https://cdn.jsdelivr.net/gh/nvkelso/natural-earth-vector@master/geojson/ne_50m_admin_1_states_provinces_lines.geojson').catch(() => null)]);
+      const north = ne ? { type: 'FeatureCollection', features: ne.features.filter((f) => ['CAN', 'MEX'].includes(f.properties.ADM0_A3)) } : null;
       const inner = topojson.mesh(us, us.objects.states, (a, b) => a !== b), outer = topojson.mesh(us, us.objects.nation);
       const pane = map.createPane('borderPane'); pane.style.zIndex = 356; pane.style.pointerEvents = 'none';
       const line = (g, color, weight, opacity) => L.geoJSON(g, { pane: 'borderPane', interactive: false, style: { color, weight, opacity, lineJoin: 'round' } });
-      borderLayer = L.layerGroup([line(inner, '#fff', 3.6, 0.4), line(outer, '#fff', 4.2, 0.45), line(inner, '#0d0f14', 1.8, 0.95), line(outer, '#0d0f14', 2.3, 0.95)]);   // dark lines, thin light halo
+      const parts = [line(inner, '#fff', 3.6, 0.4), line(outer, '#fff', 4.2, 0.45)];
+      if (north) parts.push(line(north, '#fff', 3.6, 0.4));
+      parts.push(line(inner, '#0d0f14', 1.8, 0.95), line(outer, '#0d0f14', 2.3, 0.95));
+      if (north) parts.push(line(north, '#0d0f14', 1.8, 0.95));
+      borderLayer = L.layerGroup(parts);   // dark lines, thin light halo
     } catch { /* borders are a nice-to-have */ }
     borderLoading = false;
   }
