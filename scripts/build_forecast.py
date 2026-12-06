@@ -265,7 +265,9 @@ def build_hrrr_subhourly(run, outdir, frames, lookup, tmp):
     jobs = []
     for fxx in range(1, 19):
         url = hrrr_url(run, fxx).replace("wrfsfcf", "wrfsubhf")
-        lines = SESSION.get(url + ".idx", timeout=30).text.strip().splitlines()
+        r = SESSION.get(url + ".idx", timeout=30)
+        r.raise_for_status()
+        lines = [l for l in r.text.strip().splitlines() if l.count(":") >= 2]
         starts = [int(l.split(":")[1]) for l in lines]
         for i, l in enumerate(lines):
             if ":REFC:entire atmosphere:" not in l:
@@ -568,24 +570,30 @@ def build_nowcast(outdir):
     """Frames for the app's 6-hour view from the newest hourly HRRR run: its real 15-minute
     reflectivity, plus two motion-estimated frames between each pair, so there is a frame every
     5 minutes from now to 6 hours ahead. Runs every hour (see .github/workflows/nowcast.yml)."""
+    base = NOW.replace(minute=0, second=0, microsecond=0)
+    errs = []
+    for k in range(0, 5):                 # newest run whose files are all published; else an older one
+        run = base - dt.timedelta(hours=k)
+        try:
+            return nowcast_from(outdir, run)
+        except Exception as e:
+            errs.append(f"{run:%H}Z: {e}")
+            log("nowcast", run.isoformat(), "skipped:", e)
+    raise RuntimeError("no usable HRRR run: " + "; ".join(errs))
+
+
+def nowcast_from(outdir, run):
     import re
     import pygrib
     from scipy.spatial import cKDTree
-    base = NOW.replace(minute=0, second=0, microsecond=0)
-    run = None
-    for k in range(0, 5):
-        cand = base - dt.timedelta(hours=k)
-        sub = hrrr_url(cand, 8).replace("wrfsfcf", "wrfsubhf")
-        if SESSION.head(sub + ".idx", timeout=20).status_code == 200:
-            run = cand
-            break
-    if run is None:
-        raise RuntimeError("no recent HRRR run with sub-hourly data")
+    end_h = int((NOW - run).total_seconds() // 3600) + 7
+    for url in (hrrr_url(run, end_h), hrrr_url(run, end_h).replace("wrfsfcf", "wrfsubhf")):
+        if SESSION.head(url + ".idx", timeout=20).status_code != 200:
+            raise RuntimeError(f"f{end_h:02d} not published yet")
     log("nowcast HRRR run", run.isoformat())
     tmp = tempfile.mkdtemp()
     # precipitation type from the hourly files, and the HRRR grid
     want = {"REFC": WANT["REFC"], "CSNOW": WANT["CSNOW"], "CFRZR": WANT["CFRZR"], "CICEP": WANT["CICEP"]}
-    end_h = int((NOW - run).total_seconds() // 3600) + 7
     with cf.ThreadPoolExecutor(8) as ex:
         hourly = dict(zip(range(0, end_h + 1), ex.map(lambda f: hrrr_fetch(run, f, tmp, want), range(0, end_h + 1))))
     ptypes, nn, inside = {}, None, None
@@ -606,7 +614,9 @@ def build_nowcast(outdir):
     jobs = []
     for fxx in range(1, end_h + 1):
         url = hrrr_url(run, fxx).replace("wrfsfcf", "wrfsubhf")
-        lines = SESSION.get(url + ".idx", timeout=30).text.strip().splitlines()
+        r = SESSION.get(url + ".idx", timeout=30)
+        r.raise_for_status()
+        lines = [l for l in r.text.strip().splitlines() if l.count(":") >= 2]
         starts = [int(l.split(":")[1]) for l in lines]
         for i, l in enumerate(lines):
             if ":REFC:entire atmosphere:" not in l:
