@@ -30,6 +30,9 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
 #top{display:flex;align-items:center;gap:8px}
 .pill,.btn{background:rgba(16,20,28,.9);height:44px;border-radius:22px;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(8px)}
 .pill{padding:0 14px;font-weight:600;gap:8px;font-variant-numeric:tabular-nums;white-space:nowrap}
+#ptime{display:inline-flex;align-items:baseline;gap:5px}
+#ptime .pt{display:inline-block;min-width:25ch}                      /* steady width while the time changes */
+#ptime .est{display:inline-block;width:2.2em;font-size:11px;font-weight:600;opacity:.7}
 .btn{width:44px;font-size:19px}
 #pf{display:flex;background:rgba(16,20,28,.9);border-radius:22px;height:44px;padding:4px}
 #pf button{white-space:nowrap;padding:0 11px;border-radius:18px;font-size:14px;font-weight:600;color:var(--mute)}
@@ -142,7 +145,7 @@ input[type=range]{width:140px;accent-color:var(--blue)}
 .foot{color:#8a94a3;font-size:13px;margin:10px 0 0}
 #toast{position:fixed;left:50%;top:calc(var(--st) + 14px);max-width:calc(100vw - 150px)!important;text-align:center;transform:translateX(-50%);background:rgba(16,20,28,.92);padding:8px 14px;border-radius:16px;font-size:14px;z-index:800;display:none;max-width:90vw}
 @media (min-width:601px){#layers{left:auto;right:66px;width:420px;bottom:12px;border-radius:18px;max-height:calc(100dvh - 24px - var(--st));box-shadow:0 10px 40px rgba(0,0,0,.5)}}
-@media (max-width:600px){.pill{padding:0 12px;font-size:15px;gap:6px}#pf button{padding:0 8px;font-size:13px}#top{gap:6px}}
+@media (max-width:600px){#ptime .pt{min-width:12.5ch}.pill{padding:0 10px;font-size:15px;gap:6px}#pf button{padding:0 8px;font-size:13px}#top{gap:6px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -303,11 +306,14 @@ function showFrame() {
   const f = frames[frame];
   const shownNow = [];
   if (f && f.layer) shownNow.push({ l: f.layer, op: state.set.opacity });
-  const when = (t) => new Date(t * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric', ...(t % 3600 ? { minute: '2-digit' } : {}) }) + (f.interp ? ' · est.' : '');
-  $('#ptime').textContent = state.layer === 'sat' ? 'Satellite'
+  // always "Sun 6:00 PM" style, so the pill doesn't change width between whole hours and quarter hours
+  const when = (t) => { const d = new Date(t * 1000); return `${d.toLocaleDateString([], { weekday: 'short' })} ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`; };
+  const main = state.layer === 'sat' ? 'Satellite'
     : innerWidth < 600 ? (f.time != null ? when(f.time) : clock(f.t))   // phones: just the time; the slider shows how far ahead
-    : f.time != null ? `${f.label} · ${when(f.time)}`       // 7-day frames carry a real timestamp
+    : f.time != null ? `${f.label} · ${when(f.time)}`
     : `${f.label} · ${clock(f.t)}`;
+  const slot = frames === MODEL || frames === NOWF;                 // views that can have estimated frames
+  $('#ptime').innerHTML = `<span class="pt">${esc(main)}</span>${slot ? `<span class="est">${f.interp ? 'est.' : ''}</span>` : ''}`;
   showWapi(); shownNow.push(...showBuilt()); present(shownNow); drawModel();
   if (frames === NOWF && f) { const k = f.built ? 'type' : 'nws'; if ($('#model').dataset.k !== k) { $('#model').dataset.k = k; $('#model').innerHTML = radarKey(f.built); } }
   if (needGrid() && (frames === MODEL || (windGrid && windGrid.built && Math.abs(windGrid.t - Date.now() / 1000) > 5400))) gridFollowsSlider();
@@ -555,10 +561,7 @@ function pngPixels(url) {
     const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0); ok(x.getImageData(0, 0, im.width, im.height).data); };
     im.onerror = () => bad(new Error('image ' + url)); im.src = url; });
 }
-async function builtGrid(t) {
-  const m = await loadBuilt(); if (!m || !m.wx || !m.wx.length || !m.grid) return null;
-  let e = null; m.wx.forEach((w) => { if (!e || Math.abs(w.t - t) < Math.abs(e.t - t)) e = w; });
-  if (!e || Math.abs(e.t - t) > 2 * 3600) return null;
+function decodeGrid(m, e) {
   const key = `${m.generated}:${e.t}`;
   if (!gridCache.has(key)) {
     gridCache.set(key, (async () => {
@@ -570,9 +573,26 @@ async function builtGrid(t) {
         acc[i] = (a[i * 4] / 8) ** 2; }
       return { lat0: G.south + G.dx * (G.ny - 1), lon0: G.west, d: G.dx, nx: G.nx, ny: G.ny, u, v, tF, acc, ok, t: e.t, jet: false, built: true };
     })());
-    if (gridCache.size > 8) gridCache.delete(gridCache.keys().next().value);
+    if (gridCache.size > 10) gridCache.delete(gridCache.keys().next().value);
   }
-  try { return await gridCache.get(key); } catch { gridCache.delete(key); return null; }
+  return gridCache.get(key).catch(() => { gridCache.delete(key); return null; });
+}
+// Wind, temperature and running rain totals at time t: the two nearest built grids (hourly, or 3-hourly
+// after 2 days), blended by how far t is between them, so they change smoothly as the slider moves.
+async function builtGrid(t) {
+  const m = await loadBuilt(); if (!m || !m.wx || !m.wx.length || !m.grid) return null;
+  let lo = null, hi = null;
+  m.wx.forEach((w) => { if (w.t <= t && (!lo || w.t > lo.t)) lo = w; if (w.t >= t && (!hi || w.t < hi.t)) hi = w; });
+  if (!lo && !hi) return null;
+  if (!lo || !hi || lo.t === hi.t || hi.t - lo.t > 6 * 3600) {
+    const e = !lo ? hi : !hi ? lo : (t - lo.t < hi.t - t ? lo : hi);
+    return Math.abs(e.t - t) > 2 * 3600 ? null : decodeGrid(m, e);
+  }
+  const [A, B] = await Promise.all([decodeGrid(m, lo), decodeGrid(m, hi)]);
+  if (!A || !B) return A || B;
+  const w = (t - lo.t) / (hi.t - lo.t), n = A.u.length, mix = (x, y) => { const o = new Float32Array(n); for (let i = 0; i < n; i++) o[i] = x[i] + (y[i] - x[i]) * w; return o; };
+  const ok = new Uint8Array(n); for (let i = 0; i < n; i++) ok[i] = A.ok[i] & B.ok[i];
+  return { ...A, u: mix(A.u, B.u), v: mix(A.v, B.v), tF: mix(A.tF, B.tF), acc: mix(A.acc, B.acc), ok, t };
 }
 let omArea = null;
 async function openMeteoGrid(jet) {           // small grid, only for the jet stream or when no build exists
@@ -744,7 +764,13 @@ map.on('moveend', () => { moving = false; clearTimeout(windT); windT = setTimeou
 map.on('resize', () => startStreams());
 setInterval(() => { if (!weekBuilt()) loadWindGrid(false); }, 10 * 60000);   // keep "now" current
 let gridT;
-function gridFollowsSlider() { clearTimeout(gridT); gridT = setTimeout(() => loadWindGrid(false), 120); }
+let gridBusy = false, gridAgain = false;
+function gridFollowsSlider() {
+  if (gridBusy) { gridAgain = true; return; }          // one update at a time; the newest slider position wins
+  gridBusy = true;
+  Promise.resolve(loadWindGrid(false)).finally(() => setTimeout(() => {
+    gridBusy = false; if (gridAgain) { gridAgain = false; gridFollowsSlider(); } }, 40));
+}
 
 // ---------- storm tracks (NEXRAD storm cell attributes via IEM) ----------
 // Original Storm's colors: green = strong storm, blue = severe hail, orange = mesocyclone, red = tornado signature.
