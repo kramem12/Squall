@@ -25,7 +25,7 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1
 .leaflet-popup-content{margin:12px 14px;font-size:14px;line-height:1.45}
 button{font:inherit;color:inherit;border:0;cursor:pointer}
 /* time controls sit at the bottom, just above the forecast panel, within easy thumb reach */
-#dock{position:fixed;left:12px;right:66px;max-width:520px;bottom:calc(var(--dockB, 124px) + 10px);z-index:500;display:flex;flex-direction:column;gap:8px;pointer-events:none;transition:bottom .28s cubic-bezier(.2,.8,.2,1)}
+#dock{position:fixed;left:12px;right:66px;max-width:520px;bottom:calc(var(--dockB, 74px) + 10px);z-index:500;display:flex;flex-direction:column;gap:8px;pointer-events:none;transition:bottom .28s cubic-bezier(.2,.8,.2,1)}
 #dock>*{pointer-events:auto}
 #top{display:flex;align-items:center;gap:8px}
 .pill,.btn{background:rgba(16,20,28,.9);height:44px;border-radius:22px;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(8px)}
@@ -91,16 +91,16 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
 .trk .eta{margin-top:8px;padding:6px 8px;border-radius:6px;background:#2a1f10;color:#ffd23f;font-weight:600}
 .rate{display:inline-block;min-width:22px;text-align:center;border-radius:4px;padding:0 4px;color:#111}
 /* sheet */
-#sheet{position:fixed;left:0;right:0;bottom:0;height:calc(124px + var(--sb));background:var(--panel);border-radius:18px 18px 0 0;z-index:600;display:flex;flex-direction:column;transition:height .28s cubic-bezier(.2,.8,.2,1);backdrop-filter:blur(10px)}
+#sheet{position:fixed;left:0;right:0;bottom:0;height:calc(74px + var(--sb));background:var(--panel);border-radius:18px 18px 0 0;z-index:600;display:flex;flex-direction:column;transition:height .28s cubic-bezier(.2,.8,.2,1);backdrop-filter:blur(10px)}
 #sheet.drag{transition:none}
-#handle{padding:8px 0 4px;touch-action:none}
-#handle>i{display:block;width:40px;height:5px;border-radius:3px;background:#556;margin:0 auto 6px}
-#strip{display:flex;align-items:center;gap:12px;padding:0 16px}
-#temp{font-size:46px;font-weight:300;font-variant-numeric:tabular-nums;min-width:74px}
-#place{font-size:17px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#sub{color:#b8c0cc;font-size:14px;margin-top:2px}
-#star{width:44px;height:44px;font-size:22px;background:none;color:#ffd23f;flex:none}
-#abar{margin:8px 12px 0;border-radius:8px;padding:6px 10px;font-weight:700;color:#111;display:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#handle{padding:6px 0 4px;touch-action:none}
+#handle>i{display:block;width:36px;height:4px;border-radius:2px;background:#556;margin:0 auto 4px}
+#strip{display:flex;align-items:center;gap:10px;padding:0 12px 0 16px;height:46px}
+#temp{font-size:32px;font-weight:300;line-height:1;font-variant-numeric:tabular-nums;min-width:52px}
+#place{font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#sub{color:#b8c0cc;font-size:12.5px;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#star{width:40px;height:40px;font-size:20px;background:none;color:#ffd23f;flex:none}
+#abar{margin:4px 12px 0;border-radius:7px;padding:3px 9px;font-size:13px;font-weight:700;color:#111;display:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #body{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-bottom:calc(var(--sb) + 30px)}
 h3{color:#8fa0b5;font-size:13px;margin:20px 16px 8px}
 #favs{display:flex;gap:8px;overflow-x:auto;padding:0 16px;scrollbar-width:none}
@@ -1505,7 +1505,7 @@ async function loadSpotAlerts(lat, lon, id) {
 
 // ---------- pull-up sheet ----------
 const sheet = $('#sheet'), handle = $('#handle');
-const low = () => 124 + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sb')) || 0) + ($('#abar').style.display === 'block' ? 38 : 0);
+const low = () => 74 + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sb')) || 0) + ($('#abar').style.display === 'block' ? 26 : 0);   // a slim strip: temp, place and conditions on one row
 const high = () => Math.round(innerHeight * .78);
 let open = false, y0 = 0, h0 = 0, moved = false;
 const snap = (o) => { open = o; sheet.classList.remove('drag'); sheet.style.height = (o ? high() : low()) + 'px';
