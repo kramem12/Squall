@@ -19,11 +19,15 @@ s = requests.Session()
 r = s.get(f"{site}/data/manifest.json", timeout=30)
 r.raise_for_status()
 manifest = r.json()
-vals = manifest.get("fmt") == "values-v1"           # radar frames stored as values: X.webp + X_t.png
-radar = [f["file"] for f in manifest.get("frames", [])] + [w["file"] for w in manifest.get("wide", [])]
+fmt = manifest.get("fmt", "")
+def entry_files(e, fmt):
+    """files behind one manifest entry: value maps X.webp + X_t.png (+ motion field), or an old colour PNG"""
+    if not fmt.startswith("values"):
+        return [e["file"]] if "file" in e else []
+    return ([e["file"][:-4] + ".webp", e["file"][:-4] + "_t.png"] if "file" in e else []) + ([e["flow"]] if "flow" in e else [])
 WX_FILES = [x for w in manifest.get("wx", []) for x in (w["wind"], w["acc"])]
-radar += [n["file"] for n in manifest.get("now", [])]      # kept as a fallback if the hourly 6-hour update fails
-files = [x for n in radar for x in ((n[:-4] + ".webp", n[:-4] + "_t.png") if vals else (n,))]
+files = [x for e in manifest.get("frames", []) + manifest.get("wide", []) for x in entry_files(e, fmt)]
+files += [x for e in manifest.get("now", []) for x in entry_files(e, manifest.get("nowFmt", fmt))]   # fallback if the hourly 6-hour update fails
 files += WX_FILES
 if len(files) < 10:
     sys.exit("published site has too few maps to reuse")

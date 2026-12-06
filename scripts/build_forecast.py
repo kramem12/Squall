@@ -107,7 +107,10 @@ def keep(t, dbz, ptype, src):
     SHARP[t] = (q, ptype.astype(np.uint8), src)
 
 
-def save_vals(dbz, ptype, path):
+FMT = "values-v2"     # value maps + motion fields (in-between frames drawn by the app)
+
+
+def save_vals(dbz, ptype, path, half=False):
     """Store the radar values, not colours, so the app can colour every screen pixel smoothly at any
     zoom. For a frame named X.png this writes:
       X.webp   greyscale radar strength, code = 2*(dBZ+10) in half-dBZ steps; empty = 34 (7 dBZ, just
@@ -116,6 +119,10 @@ def save_vals(dbz, ptype, path):
       X_t.png  precipitation type at half resolution as rain/snow/ice weights in R/G/B (255 = that type),
                so the app blends type boundaries smoothly too."""
     q = np.where(np.isfinite(dbz), np.clip(np.rint((dbz + 10) * 2), 36, 255), 34).astype(np.uint8)
+    if half:      # for data coarser than the grid (ECMWF 0.1 degree): 2x2 averages, a quarter of the bytes, same detail
+        h, w = q.shape[0] // 2 * 2, q.shape[1] // 2 * 2
+        q = np.rint(q[:h, :w].reshape(h // 2, 2, w // 2, 2).astype(np.float32).mean((1, 3))).astype(np.uint8)
+        ptype = np.asarray(ptype)[:h:2, :w:2]
     Image.fromarray(q, "L").save(path[:-4] + ".webp", lossless=True, quality=50, method=2)
     # empty pixels take the type of the nearest precipitation, so no rain-coloured fringe appears around snow
     t = np.clip(np.nan_to_num(ptype), 0, 2).astype(np.uint8)[::2, ::2]
@@ -131,6 +138,41 @@ def save_vals(dbz, ptype, path):
 def value_files(name):
     """The files save_vals writes for a frame listed as name (X.png)."""
     return [name[:-4] + ".webp", name[:-4] + "_t.png"]
+
+
+def entry_files(e):
+    """All files behind one manifest entry: its value maps and, if any, its motion field."""
+    return (value_files(e["file"]) if "file" in e else []) + ([e["flow"]] if "flow" in e else [])
+
+
+def save_flow(qa, qb, path):
+    """How the precipitation moves from one real frame to the next (optical flow), stored small.
+    The app draws every in-between moment itself by sliding both frames part-way along this motion,
+    so in-between frames no longer have to be downloaded. R/G = x/y motion in grid pixels:
+    (value - 128) * scale. Returns the scale."""
+    import cv2
+    small = lambda q: cv2.resize(q, (q.shape[1] // 2, q.shape[0] // 2), interpolation=cv2.INTER_AREA)
+    flow = cv2.calcOpticalFlowFarneback(small(qa), small(qb), None, 0.5, 4, 21, 3, 7, 1.5, 0) * 2.0
+    f8 = cv2.resize(flow, (max(1, qa.shape[1] // 8), max(1, qa.shape[0] // 8)), interpolation=cv2.INTER_AREA)
+    m = float(np.abs(f8).max())
+    scale = 0.5 if m < 63 else 1.0 if m < 127 else 2.0
+    enc = np.clip(np.rint(f8 / scale) + 128, 0, 255).astype(np.uint8)
+    Image.fromarray(np.dstack([enc[..., 0], enc[..., 1], np.zeros_like(enc[..., 0])]), "RGB").save(path, optimize=True)
+    return scale
+
+
+def stamp_hashes(entries, outdir):
+    """A short fingerprint of each entry's files, used in the app's URLs: a map that didn't change
+    between builds keeps its URL, so phones reuse the copy they already downloaded."""
+    import hashlib
+    for e in entries:
+        for key, names in (("h", value_files(e["file"]) if "file" in e else []), ("fh", [e["flow"]] if "flow" in e else [])):
+            if names:
+                h = hashlib.md5()
+                for n in names:
+                    with open(os.path.join(outdir, n), "rb") as f:
+                        h.update(f.read())
+                e[key] = h.hexdigest()[:10]
 
 
 def save_png(idx, path):
@@ -493,7 +535,7 @@ def build_ecmwf(outdir, frames, wide, hrrr_end):
         if sharp:
             dbz, ptype = render(DETAIL, rate, code)
             name = f"ecmwf_{valid:%Y%m%d%H}.png"
-            save_vals(dbz, ptype, os.path.join(outdir, name))
+            save_vals(dbz, ptype, os.path.join(outdir, name), half=True)
             frames.append({"t": int(valid.timestamp()), "src": "ecmwf", "file": name, "span": b - a})
             keep(int(valid.timestamp()), dbz, ptype, "ecmwf")
     log("ECMWF frames", sum(f["src"] == "ecmwf" for f in frames))
@@ -508,9 +550,9 @@ def carry_over(outdir, frames, wide, hrrr_end):
     old = SESSION.get(f"{site}/data/manifest.json", timeout=30).json()
     keep_f = [f for f in old.get("frames", []) if f.get("src") == "ecmwf" and f["t"] > hrrr_end.timestamp()]
     keep_w = [w for w in old.get("wide", []) if w["t"] >= (NOW - dt.timedelta(hours=2)).timestamp()]
-    names = [n for item in keep_f + keep_w for n in (value_files(item["file"]) if old.get("fmt") == "values-v1" else [item["file"]])]
-    if old.get("fmt") != "values-v1":
-        return None                       # older colour images can't be mixed with value images
+    if old.get("fmt") != FMT:
+        return None                       # maps in an older format can't be mixed with these
+    names = [n for item in keep_f + keep_w for n in entry_files(item)]
     for n in names:
         r = SESSION.get(f"{site}/data/{n}", timeout=60)
         r.raise_for_status()
@@ -523,46 +565,25 @@ def carry_over(outdir, frames, wide, hrrr_end):
 
 
 # ---------------------------------------------------------------- in-between frames
-def tweens(qa, pa, qb, pb, n):
-    """Yield (fraction, dBZ, ptype) for n frames between two sharp frames, by estimating how the
-    precipitation moves (optical flow) and shifting both neighbours part-way along that motion."""
-    import cv2
-    small = lambda q: cv2.resize(q, (q.shape[1] // 2, q.shape[0] // 2), interpolation=cv2.INTER_AREA)
-    flow = cv2.calcOpticalFlowFarneback(small(qa), small(qb), None, 0.5, 4, 21, 3, 7, 1.5, 0)
-    flow = cv2.resize(flow, (qa.shape[1], qa.shape[0]), interpolation=cv2.INTER_LINEAR) * 2.0
-    gy, gx = np.mgrid[0:qa.shape[0], 0:qa.shape[1]].astype(np.float32)
-    fa, fb = qa.astype(np.float32), qb.astype(np.float32)
-    for k in range(1, n + 1):
-        w = k / (n + 1)
-        ax, ay = gx - w * flow[..., 0], gy - w * flow[..., 1]                   # where this pixel was in frame a
-        bx, by = gx + (1 - w) * flow[..., 0], gy + (1 - w) * flow[..., 1]       # where it will be in frame b
-        va = cv2.remap(fa, ax, ay, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
-        vb = cv2.remap(fb, bx, by, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
-        q = (1 - w) * va + w * vb
-        src_p, sx, sy = (pa, ax, ay) if w < 0.5 else (pb, bx, by)
-        yield w, np.where(q >= 1, q / 2 - 10, np.nan), cv2.remap(src_p, sx, sy, cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
-
-
 def build_tweens(outdir, frames):
-    """Fill gaps in the 7-day frames: every 15 minutes up to 48 h, hourly after that.
-    These frames are marked "interp": the app labels them as estimates."""
+    """In-between moments: every 15 minutes up to 48 h, hourly after that. Only the motion between
+    each pair of real frames is stored (save_flow); the app draws the in-between frames itself.
+    These are listed without a file and marked "interp": the app labels them as estimates."""
     ts = sorted(SHARP)
+    real = {f["t"]: f for f in frames if "file" in f}
     made = 0
     for a, b in zip(ts, ts[1:]):
         gap = b - a
         step = 900 if b - NOW.timestamp() <= 48 * 3600 else 3600
         n = int(round(gap / step)) - 1
-        if n < 1 or gap > 6 * 3600:
+        if a not in real or gap > 6 * 3600:
             continue
-        qa, pa, _ = SHARP[a]
-        qb, pb, src = SHARP[b]
-        for w, dbz, ptype in tweens(qa, pa, qb, pb, n):
-            t = a + int(round(w * gap))
-            name = f"{src}_{dt.datetime.fromtimestamp(t, UTC):%Y%m%d%H%M}_est.png"
-            save_vals(dbz, ptype, os.path.join(outdir, name))
-            frames.append({"t": t, "src": src, "file": name, "interp": True})
+        name = real[a]["file"][:-4] + "_flow.png"
+        real[a]["flow"], real[a]["fs"] = name, save_flow(SHARP[a][0], SHARP[b][0], os.path.join(outdir, name))
+        for k in range(1, n + 1):
+            frames.append({"t": a + int(round(k / (n + 1) * gap)), "src": SHARP[b][2], "interp": True})
             made += 1
-    log("in-between frames", made)
+    log("in-between moments", made)
 
 
 # ---------------------------------------------------------------- 6-hour view (every 5 minutes)
@@ -653,17 +674,17 @@ def nowcast_from(outdir, run):
         save_vals(dbz, pt, os.path.join(outdir, name))
         out.append({"t": t, "file": name})
         q[t] = (np.where(np.isfinite(dbz), np.clip(np.rint((dbz + 10) * 2), 1, 255), 0).astype(np.uint8), pt)
+    real = {f["t"]: f for f in out}
     for a, b in zip(ts, ts[1:]):
-        n = int(round((b - a) / 300)) - 1                       # fill to every 5 minutes
-        if n < 1 or b - a > 1800:
+        n = int(round((b - a) / 300)) - 1                       # a moment every 5 minutes, drawn by the app
+        if b - a > 1800:
             continue
-        for w, dbz, pt in tweens(q[a][0], q[a][1], q[b][0], q[b][1], n):
-            t = a + int(round(w * (b - a)))
-            name = f"now_{dt.datetime.fromtimestamp(t, UTC):%Y%m%d%H%M}_est.png"
-            save_vals(dbz, pt, os.path.join(outdir, name))
-            out.append({"t": t, "file": name, "interp": True})
+        name = real[a]["file"][:-4] + "_flow.png"
+        real[a]["flow"], real[a]["fs"] = name, save_flow(q[a][0], q[b][0], os.path.join(outdir, name))
+        for k in range(1, n + 1):
+            out.append({"t": a + int(round(k / (n + 1) * (b - a))), "interp": True})
     out.sort(key=lambda f: f["t"])
-    log("nowcast frames", len(out), "real", len(real))
+    log("nowcast moments", len(out), "real", len(ts))
     return run, out
 
 
@@ -737,7 +758,8 @@ def nowcast_only(outdir):
     manifest["now"] = frames
     manifest.setdefault("runs", {})["now"] = run.isoformat()
     manifest["nowGenerated"] = int(NOW.timestamp())
-    manifest["nowFmt"] = "values-v1"
+    manifest["nowFmt"] = FMT
+    stamp_hashes(frames, outdir)
     with open(path, "w") as f:
         json.dump(manifest, f, separators=(",", ":"))
 
@@ -785,11 +807,16 @@ def main():
         wx = []
         errors.append(f"grids: {e}")
         log("grids failed:", e)
+    for group in (frames, wide, now_frames):
+        try:
+            stamp_hashes(group, outdir)
+        except Exception as e:
+            errors.append(f"fingerprints: {e}")
     manifest = {"generated": int(NOW.timestamp()), "bounds": DETAIL["bounds"], "size": [DETAIL["W"], DETAIL["H"]],
                 "wideBounds": WIDE["bounds"], "wideSize": [WIDE["W"], WIDE["H"]],
                 "runs": runs, "errors": errors, "frames": frames, "wide": wide,
                 "grid": {k: REG[k] for k in ("west", "south", "dx", "nx", "ny")}, "wx": wx, "now": now_frames,
-                "fmt": "values-v1", "nowFmt": "values-v1"}
+                "fmt": FMT, "nowFmt": FMT}
     with open(os.path.join(outdir, "manifest.json"), "w") as f:
         json.dump(manifest, f, separators=(",", ":"))
     log("wrote", len(frames), "frames;", "errors:", errors or "none")

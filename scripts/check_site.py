@@ -47,6 +47,15 @@ def run(p, name, opts):
     page.on("console", lambda m: m.type in ("error", "warning") and log["console_errors"].append(f"{m.type}: {m.text}"[:400]))
     page.on("pageerror", lambda e: log["page_errors"].append(str(e)[:400]))
     page.on("response", lambda r: r.status >= 400 and log["failed_requests"].append(f"{r.status} {r.url}"[:300]))
+    dl = log.setdefault("radar_download", {"files": 0, "kb": 0.0})
+
+    def count_bytes(r):          # radar maps fetched (cached copies report 0 here only if not re-sent)
+        if "/data/" in r.url and (".webp" in r.url or "_t.png" in r.url or "_flow.png" in r.url) and r.status == 200:
+            try:
+                dl["files"] += 1; dl["kb"] = round(dl["kb"] + int(r.headers.get("content-length", 0)) / 1024, 1)
+            except Exception:
+                pass
+    page.on("response", count_bytes)
 
     def shot(label, wait=0):
         if wait:
