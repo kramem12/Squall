@@ -320,7 +320,7 @@ def build_hrrr_subhourly(run, outdir, frames, lookup, tmp):
             if mins is None:
                 continue
             t = int((run + dt.timedelta(minutes=mins)).timestamp())
-            if t in have or t < (NOW - dt.timedelta(minutes=40)).timestamp():
+            if t < (NOW - dt.timedelta(minutes=40)).timestamp():
                 continue
             jobs.append((t, url, starts[i], starts[i + 1] - 1 if i + 1 < len(lines) else ""))
     def fetch(job):
@@ -340,6 +340,13 @@ def build_hrrr_subhourly(run, outdir, frames, lookup, tmp):
         dbz = np.where(inside, vals[nn], np.nan).reshape(DETAIL["H"], DETAIL["W"])
         near = min(hourly, key=lambda k: abs(k - t)) if hourly else None
         ptype = SHARP[near][1] if near else np.zeros(dbz.shape, np.uint8)
+        if t in have:
+            # on the hour, use the sub-hourly reflectivity too (keeping the hourly precipitation type):
+            # mixing the two products made the radar pulse once an hour in the first 18 hours
+            entry = next(f for f in frames if f["t"] == t and "file" in f)
+            save_vals(dbz, SHARP[t][1], os.path.join(outdir, entry["file"]))
+            keep(t, dbz, SHARP[t][1], "hrrr")
+            continue
         name = f"hrrr_{dt.datetime.fromtimestamp(t, UTC):%Y%m%d%H%M}.png"
         save_vals(dbz, ptype, os.path.join(outdir, name))
         frames.append({"t": t, "src": "hrrr", "file": name})
