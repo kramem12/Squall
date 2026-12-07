@@ -85,6 +85,9 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
 #quick #keytab svg{width:18px;height:18px;stroke-width:2.6}
 .qleg{display:none;position:relative;z-index:0;width:44px;margin-top:-14px;padding:12px 4px 6px;border-radius:0 0 14px 14px;background:rgba(16,20,28,.9);backdrop-filter:blur(8px)}
 .qleg.open{display:block}
+.tsw{display:flex;flex-direction:column;gap:3px;margin:2px 0 6px}
+.tsw button{font-size:9.5px;font-weight:700;padding:3px 0;border-radius:6px;background:rgba(255,255,255,.08);color:#aeb8c6}
+.tsw button.on{background:#fff;color:#111}
 #quick button.on+.qleg.open{background:linear-gradient(rgba(47,111,237,.9),rgba(16,20,28,.9) 26px)}
 .qleg .u{font-size:10px;font-weight:700;color:#fff;text-align:center;margin-bottom:4px}
 .qleg .k{position:relative;height:var(--h);margin-left:2px}
@@ -263,6 +266,7 @@ const state = {
   windPrev: store.get('windPrev', { streams: true, arrows: false }),
   qpfDay: store.get('qpfDay', 11),
   tempStyle: store.get('tempStyle', 'numbers'),
+  totals: store.get('totals', 'rain'),        // the totals button shows rain or snow
   wcat: store.get('wcat', ['severe', 'flood', 'tropical', 'winter', 'marine', 'other']),
   streamLevel: store.get('streamLevel', 'surface'),
   set: Object.assign({ opacity: 0.7, units: 'imperial', base: 'dark', opRain: 1, opTemp: 1, opWind: 1, opBorder: 1, borderColor: 'dark' }, store.get('settings', {})),
@@ -271,7 +275,7 @@ const state = {
   me: null, mode: store.get('mode', 'now') === 'week' ? 'week' : 'now',
 };
 if (state.ov.temps && state.ov.qpf) state.ov.qpf = false;
-const save = () => { store.set('tempStyle', state.tempStyle); store.set('windPrev', state.windPrev); store.set('qpfDay', state.qpfDay); store.set('layer', state.layer); store.set('ov', state.ov); store.set('wcat', state.wcat); store.set('streamLevel', state.streamLevel); store.set('settings', state.set); };
+const save = () => { store.set('totals', state.totals); store.set('tempStyle', state.tempStyle); store.set('windPrev', state.windPrev); store.set('qpfDay', state.qpfDay); store.set('layer', state.layer); store.set('ov', state.ov); store.set('wcat', state.wcat); store.set('streamLevel', state.streamLevel); store.set('settings', state.set); };
 const metric = () => state.set.units === 'metric';
 
 // ---------- map + base maps (Esri, no key) ----------
@@ -1024,11 +1028,12 @@ function decodeGrid(m, e) {
     gridCache.set(key, (async () => {
       const [w, a] = await Promise.all([pngPixels(`data/${e.wind}?v=${m.generated}`), pngPixels(`data/${e.acc}?v=${m.generated}`)]);
       const G = m.grid, n = G.nx * G.ny, u = new Float32Array(n), v = new Float32Array(n), tF = new Float32Array(n), acc = new Float32Array(n), ok = new Uint8Array(n);
+      const snow = m.accSnow ? new Float32Array(n) : null;     // snowfall depth, mm (green channel)
       const dec = (x, lo, hi) => (x - 1) / 254 * (hi - lo) + lo;
       for (let i = 0; i < n; i++) { const r = w[i * 4], g = w[i * 4 + 1], b = w[i * 4 + 2];
         if (r && g && b) { ok[i] = 1; u[i] = dec(r, -50, 50) * 2.237; v[i] = dec(g, -50, 50) * 2.237; tF[i] = dec(b, -60, 50) * 1.8 + 32; }
-        acc[i] = (a[i * 4] / 8) ** 2; }
-      return { lat0: G.south + G.dx * (G.ny - 1), lon0: G.west, d: G.dx, nx: G.nx, ny: G.ny, u, v, tF, acc, ok, t: e.t, jet: false, built: true };
+        acc[i] = (a[i * 4] / 8) ** 2; if (snow) snow[i] = (a[i * 4 + 1] / 6) ** 2; }
+      return { lat0: G.south + G.dx * (G.ny - 1), lon0: G.west, d: G.dx, nx: G.nx, ny: G.ny, u, v, tF, acc, snow, ok, t: e.t, jet: false, built: true };
     })());
     if (gridCache.size > 10) gridCache.delete(gridCache.keys().next().value);
   }
@@ -1049,7 +1054,7 @@ async function builtGrid(t) {
   if (!A || !B) return A || B;
   const w = (t - lo.t) / (hi.t - lo.t), n = A.u.length, mix = (x, y) => { const o = new Float32Array(n); for (let i = 0; i < n; i++) o[i] = x[i] + (y[i] - x[i]) * w; return o; };
   const ok = new Uint8Array(n); for (let i = 0; i < n; i++) ok[i] = A.ok[i] & B.ok[i];
-  return { ...A, u: mix(A.u, B.u), v: mix(A.v, B.v), tF: mix(A.tF, B.tF), acc: mix(A.acc, B.acc), ok, t };
+  return { ...A, u: mix(A.u, B.u), v: mix(A.v, B.v), tF: mix(A.tF, B.tF), acc: mix(A.acc, B.acc), snow: A.snow && B.snow ? mix(A.snow, B.snow) : null, ok, t };
 }
 let omArea = null;
 async function openMeteoGrid(jet) {           // small grid, only for the jet stream or when no build exists
@@ -1159,6 +1164,10 @@ const tempBands = L.geoJSON(null, { renderer: tempRenderer, interactive: false, 
 const rainBands = L.geoJSON(null, { renderer: rainRenderer, interactive: false, style: bandStyle }).addTo(map);
 const T_STEPS = Array.from({ length: 32 }, (_, i) => -40 + i * 5);                   // every 5 F
 const R_STEPS = [0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5, 7];       // inches, as the NWS map
+// snowfall, inches: blues (like snow on the radar) deepening to purple and pink for big totals
+const S_COL = [[0.5, '#d6ecff'], [1, '#aed6ff'], [2, '#84bcff'], [3, '#5f9dff'], [4, '#3f7ef0'], [6, '#2c5fd8'], [8, '#2b43b3'], [12, '#5530b0'], [18, '#8a2fbf'], [24, '#b63fca'], [36, '#e46ad9']];
+const S_STEPS = S_COL.map(([v]) => v);
+const snowColor = (v) => { let c = S_COL[0][1]; S_COL.forEach(([t, col]) => { if (v >= t) c = col; }); return c; };
 function contourBands(layer, values, scale, steps, colorOf) {
   layer.clearLayers();
   const g = windGrid; if (!g || !values || !window.d3 || !d3.contours) return;
@@ -1182,7 +1191,9 @@ function drawShades() {
   const temps = !!(windGrid && state.ov.temps && state.tempStyle !== 'numbers');
   const rain = !!(windGrid && state.ov.qpf && weekBuilt() && windGrid.acc);
   if (temps) contourBands(tempBands, windGrid.tF, 1, T_STEPS, (t) => tempColor(t + 2.5)); else tempBands.clearLayers();
-  if (rain) contourBands(rainBands, windGrid.acc, 1 / 25.4, R_STEPS, qpfColor); else rainBands.clearLayers();
+  const snowy = state.totals === 'snow';
+  if (rain && snowy && windGrid.snow) contourBands(rainBands, windGrid.snow, 1 / 25.4, S_STEPS, snowColor);
+  else if (rain && !snowy) contourBands(rainBands, windGrid.acc, 1 / 25.4, R_STEPS, qpfColor); else rainBands.clearLayers();
   syncQpfMode();
 }
 
@@ -1488,7 +1499,7 @@ let qpfT, qpfMeta = null;
 // everywhere else they are the official NWS/WPC forecast polygons.
 function syncQpfMode() {
   const own = state.ov.qpf && weekBuilt() && windGrid && windGrid.acc;
-  if (state.ov.qpf && !own) { if (!map.hasLayer(qpfLayer)) qpfLayer.addTo(map); } else if (map.hasLayer(qpfLayer)) map.removeLayer(qpfLayer);
+  if (state.ov.qpf && !own && state.totals !== 'snow') { if (!map.hasLayer(qpfLayer)) qpfLayer.addTo(map); } else if (map.hasLayer(qpfLayer)) map.removeLayer(qpfLayer);
   const was = legend.own; legend.own = !!own; legend.at = own ? frames[frame].time : null;
   if (was !== legend.own || own) legend();
 }
@@ -1512,7 +1523,8 @@ async function loadQpf() {
 function legend() {
   const el = $('#legend'), rows = [];
   if (state.ov.qpf) { const d = QPF_DAYS.find(([k]) => k === state.qpfDay)?.[1];
-    rows.push(['transparent', legend.own ? `Rain totals: now → ${new Date(legend.at * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric' })}` : `Rain totals: ${d} (NWS)`]); }
+    const snowy = state.totals === 'snow';
+    rows.push(['transparent', legend.own ? `${snowy ? 'Snowfall' : 'Rain totals'}: now → ${new Date(legend.at * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric' })}` : snowy ? 'Snowfall totals: in the 7 days view' : `Rain totals: ${d} (NWS)`]); }
   if (state.ov.tracks) Object.values(TRK).forEach(([n, c]) => rows.push([c, n]));
   if (state.ov.fronts) {
     if (frontSet) [['#2f7bff', 'Cold front'], ['#ff3b3b', 'Warm front'], ['#b05cff', 'Occluded front'], ['#d9a03f', 'Trough']].forEach((r) => rows.push(r));
@@ -1581,12 +1593,21 @@ function tempKey() {
   return `<div class="u">${m ? '°C' : '°F'}</div><div class="k" style="--h:${H}px"><div class="bar" style="background:linear-gradient(${stops.join(',')})"></div>${labs}</div>`;
 }
 function rainKey() {
-  const m = metric(), steps = [...R_STEPS].reverse(), n = steps.length, H = 210;
-  const stops = steps.map((v, i) => `${qpfColor(v)} ${(i / (n - 1) * 100).toFixed(1)}%`);
-  const show = m ? [7, 4, 2, 1, 0.5, 0.25, 0.1] : [7, 4, 2, 1.5, 1, 0.5, 0.25, 0.1];
-  const labs = steps.map((v, i) => show.includes(v) ? `<span class="lab" style="top:${(i / (n - 1) * 100).toFixed(1)}%">${m ? Math.round(v * 25.4) : String(v).replace(/^0\./, '.')}</span>` : '').join('');
-  return `<div class="u">${m ? 'mm' : 'in'}</div><div class="k" style="--h:${H}px"><div class="bar" style="background:linear-gradient(${stops.join(',')})"></div>${labs}</div>`;
+  const m = metric(), snowy = state.totals === 'snow', H = 196;
+  const steps = [...(snowy ? S_STEPS : R_STEPS)].reverse(), n = steps.length, col = snowy ? snowColor : qpfColor;
+  const stops = steps.map((v, i) => `${col(v)} ${(i / (n - 1) * 100).toFixed(1)}%`);
+  const show = snowy ? (m ? [36, 18, 8, 4, 2, 1] : [36, 18, 12, 8, 4, 2, 1]) : m ? [7, 4, 2, 1, 0.5, 0.25, 0.1] : [7, 4, 2, 1.5, 1, 0.5, 0.25, 0.1];
+  const lab = (v) => snowy ? (m ? Math.round(v * 2.54) : v) : m ? Math.round(v * 25.4) : String(v).replace(/^0\./, '.');
+  const labs = steps.map((v, i) => show.includes(v) ? `<span class="lab" style="top:${(i / (n - 1) * 100).toFixed(1)}%">${lab(v)}</span>` : '').join('');
+  // the switch: rain (all precipitation as water) or snowfall depth
+  const sw = `<div class="tsw"><button data-tot="rain" class="${snowy ? '' : 'on'}">Rain</button><button data-tot="snow" class="${snowy ? 'on' : ''}">Snow</button></div>`;
+  return `${sw}<div class="u">${snowy ? (m ? 'cm' : 'in') : m ? 'mm' : 'in'}</div><div class="k" style="--h:${H}px"><div class="bar" style="background:linear-gradient(${stops.join(',')})"></div>${labs}</div>`;
 }
+$('#qLegR').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-tot]'); if (!b || b.dataset.tot === state.totals) return;
+  state.totals = b.dataset.tot; save(); quickState(); drawShades(); legend();
+  toast(state.totals === 'snow' ? (weekBuilt() ? 'Snowfall totals' : 'Snowfall totals show in the 7 days view') : 'Rain totals');
+});
 // Crisp state, province and national borders, drawn above the shading and radar. Always on; colour
 // (dark lines with a light halo, or light lines with a dark halo) and opacity are in Settings.
 let borderLayer = null, borderData = null, borderLoading = false;
@@ -1628,6 +1649,9 @@ function quickState() {
   $('#qWind').classList.toggle('on', state.ov.streams || state.ov.arrows);
   $('#qTemp').classList.toggle('on', state.ov.temps);
   $('#qRain').classList.toggle('on', state.ov.qpf);
+  $('#qRain').querySelector('svg').innerHTML = state.totals === 'snow'
+    ? '<path d="M12 2.5v19M3.8 7.2l16.4 9.6M3.8 16.8l16.4-9.6M9.5 3.8 12 6.2l2.5-2.4M9.5 20.2 12 17.8l2.5 2.4"/>'
+    : '<g id="drop"><path d="M7 2.5c-1.5 2.1-2.8 3.7-2.8 5.3a2.8 2.8 0 0 0 5.6 0c0-1.6-1.3-3.2-2.8-5.3z"/></g><use href="#drop" x="10"/><use href="#drop" x="5" y="10.5"/>';
   $('#qTrk').classList.toggle('on', state.ov.tracks);
   $('#qFront').classList.toggle('on', state.ov.fronts);
   $('#quick').classList.toggle('folded', !!store.get('quickFolded', false));
@@ -1645,7 +1669,9 @@ const OTHER = { temps: 'qpf', qpf: 'temps' };
 function exclusive(k) { const o = OTHER[k]; if (o && state.ov[k] && state.ov[o]) { state.ov[o] = false; applyOverlay(o); } }
 $('#qTemp').onclick = () => { legend.keyHidden = false; state.ov.temps = !state.ov.temps; exclusive('temps'); save(); renderPanel(); applyOverlay('temps'); toast(state.ov.temps ? 'Temperatures on' : 'Temperatures off'); };
 $('#qRain').onclick = () => { legend.keyHidden = false; state.ov.qpf = !state.ov.qpf; exclusive('qpf'); save(); renderPanel(); applyOverlay('qpf');
-  toast(!state.ov.qpf ? 'Rain totals off' : weekBuilt() ? 'Rain totals: running total to the slider time' : `Rain totals: ${QPF_DAYS.find(([k]) => k === state.qpfDay)?.[1]} (change in ☰)`); };
+  const sn = state.totals === 'snow';
+  toast(!state.ov.qpf ? (sn ? 'Snowfall totals off' : 'Rain totals off') : sn ? (weekBuilt() ? 'Snowfall: running total to the slider time' : 'Snowfall totals show in the 7 days view')
+    : weekBuilt() ? 'Rain totals: running total to the slider time' : `Rain totals: ${QPF_DAYS.find(([k]) => k === state.qpfDay)?.[1]} (change in ☰)`); };
 $('#qFront').onclick = () => { state.ov.fronts = !state.ov.fronts; save(); renderPanel(); applyOverlay('fronts'); quickState(); toast(state.ov.fronts ? 'Fronts on' : 'Fronts off'); };
 // fold the on/off buttons up out of the way (the menu and location buttons stay)
 $('#qFold').onclick = () => { store.set('quickFolded', !store.get('quickFolded', false)); quickState(); };

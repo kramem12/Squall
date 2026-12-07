@@ -718,7 +718,10 @@ def enc(x, lo, hi):
 def build_grids(outdir, times):
     """One wind+temperature PNG and one precipitation-total PNG per radar frame time.
     Wind/temp PNG: R = east wind, G = north wind (-50..50 m/s), B = temperature (-60..50 C); 0,0,0 = no data.
-    Totals PNG (greyscale): sqrt(mm) * 8, i.e. 255 is about 1 m. Totals count from the first frame (now)."""
+    Totals PNG: R = rain (all precipitation as water) sqrt(mm) * 8, so 255 is about 1 m;
+    G = snowfall depth sqrt(mm) * 6 (255 is about 1.8 m). Totals count from the first frame (now).
+    Snow: each hour's precipitation counts as snow by the 2 m temperature (all snow at -1 C or colder,
+    none at +1.5 C), at 10:1 snow-to-water, rising to 15:1 in colder air."""
     if not times:
         return []
     t0 = times[0]
@@ -727,7 +730,8 @@ def build_grids(outdir, times):
     h_base = HRRR_WX.get(h_times[0], {}).get("apcp") if h_times else None
     e0 = ec_at(t0)
     out = []
-    for t in times:
+    prev, snow = None, np.zeros((REG["ny"], REG["nx"]), np.float32)
+    for t in sorted(times):
         e, h = ec_at(t), HRRR_WX.get(t)
         if e is None and h is None:
             continue
@@ -745,13 +749,21 @@ def build_grids(outdir, times):
             # past the end of HRRR: HRRR's total so far, then ECMWF's increase from there
             m = HRRR_WX[h_end]["mask"]
             acc[m] = ((HRRR_WX[h_end]["apcp"] - h_base) + (e["tp"] - ec_at(h_end)["tp"]))[m]
+        acc = np.nan_to_num(acc)
+        if prev is not None:
+            tm = np.nan_to_num((tc + prev[1]) / 2, nan=10.0)
+            frac = np.clip((1.5 - tm) / 2.5, 0, 1)
+            slr = 10 + np.clip(-tm - 2, 0, 10) * 0.5
+            snow = snow + np.clip(acc - prev[0], 0, None) * frac * slr
+        prev = (acc, tc)
         nodata = ~np.isfinite(u) | ~np.isfinite(v) | ~np.isfinite(tc)
         rgb = np.stack([enc(u, -50, 50), enc(v, -50, 50), enc(tc, -60, 50)], -1)
         rgb[nodata] = 0
         stamp = dt.datetime.fromtimestamp(t, UTC).strftime("%Y%m%d%H")
         Image.fromarray(rgb, "RGB").save(os.path.join(outdir, f"wx_{stamp}.png"), optimize=True)
-        a = np.clip(np.rint(np.sqrt(np.clip(np.nan_to_num(acc), 0, None)) * 8), 0, 255).astype(np.uint8)
-        Image.fromarray(a, "L").save(os.path.join(outdir, f"acc_{stamp}.png"), optimize=True)
+        a = np.clip(np.rint(np.sqrt(np.clip(acc, 0, None)) * 8), 0, 255).astype(np.uint8)
+        sn = np.clip(np.rint(np.sqrt(np.clip(snow, 0, None)) * 6), 0, 255).astype(np.uint8)
+        Image.fromarray(np.stack([a, sn, np.zeros_like(a)], -1), "RGB").save(os.path.join(outdir, f"acc_{stamp}.png"), optimize=True)
         out.append({"t": t, "wind": f"wx_{stamp}.png", "acc": f"acc_{stamp}.png"})
     log("grids", len(out))
     return out
@@ -871,7 +883,7 @@ def main():
                 "wideBounds": WIDE["bounds"], "wideSize": [WIDE["W"], WIDE["H"]],
                 "runs": runs, "errors": errors, "frames": frames, "wide": wide,
                 "grid": {k: REG[k] for k in ("west", "south", "dx", "nx", "ny")}, "wx": wx, "now": now_frames,
-                "fmt": FMT, "nowFmt": FMT}
+                "fmt": FMT, "nowFmt": FMT, "accSnow": True}
     with open(os.path.join(outdir, "manifest.json"), "w") as f:
         json.dump(manifest, f, separators=(",", ":"))
     log("wrote", len(frames), "frames;", "errors:", errors or "none")
