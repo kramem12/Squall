@@ -2236,8 +2236,8 @@ function renderCal30(days, n, m) {
     const dt = new Date(d.date + 'T12:00'), dn = dt.getDate() === 1 ? dt.toLocaleDateString([], innerWidth > 600 ? { month: 'short', day: 'numeric' } : { month: 'short' }) : dt.getDate();
     if (d.hi == null) { cells.push(`<div class="cd"><span class="dn">${dn}</span><span class="lo">—</span></div>`); return; }
     const snow = F(d.hi) <= 34, pc = k < 10 && d.pc != null && d.pc >= 10 ? `<span class="pc">${pChance(d.pc, snow ? 1 : 0)}</span>` : '<span class="pc"></span>';
-    // the day's symbol: rain or snow only when it's over 80% likely; otherwise sun and clouds from cloud cover
-    const sym = d.pc != null && d.pc > 80 ? (snow ? ['❄️', 'Snow'] : ['💧', 'Rain']) : d.cc == null ? null   // precipitation: just the drop or the flake
+    // the day's symbol: rain or snow only when it's over 70% likely; otherwise sun and clouds from cloud cover
+    const sym = d.pc != null && d.pc > 70 ? (snow ? ['❄️', 'Snow'] : ['💧', 'Rain']) : d.cc == null ? null   // precipitation: just the drop or the flake
       : d.cc <= 30 ? ['☀️', 'Sunny'] : d.cc <= 70 ? ['⛅️', 'Partly cloudy'] : ['☁️', 'Cloudy'];
     const lo = F(d.lo) <= 32 ? ` style="color:${panelTemp(F(d.lo))}"` : '';
     cells.push(`<div class="cd${k === 0 ? ' now' : ''}${k > 15 ? ' far' : ''}"><span class="dn">${dn}</span>${sym ? `<span class="wi" title="${sym[1]}" aria-label="${sym[1]}">${sym[0]}</span>` : ''}<b style="color:${panelTemp(F(d.hi))}">${Math.round(d.hi)}°</b><span class="lo"${lo}>${Math.round(d.lo)}°</span>${pc}</div>`);
@@ -2245,7 +2245,7 @@ function renderCal30(days, n, m) {
   while (cells.length % 7) cells.push('<div class="cd off"></div>');
   const wk = [0, 1, 2, 3, 4, 5, 6].map((i) => new Date(2026, 1, 1 + i).toLocaleDateString([], { weekday: 'narrow' }));   // Feb 1 2026 is a Sunday
   el.innerHTML = `<div class="calg">${wk.map((w) => `<div class="wk">${w}</div>`).join('')}${cells.join('')}</div>
-    <div class="calnote">Highs and lows: the average of ${n.m} global model${n.m === 1 ? '' : 's'}${n.e ? ` and ${n.e} ensemble${n.e === 1 ? '' : 's'}` : ''}; the faded days past two weeks lean partly toward normal. Symbols show rain or snow only when it's more than 80% likely; otherwise sun and clouds. Chances (first 10 days) are the share of ensemble runs with at least ${m ? '0.25 mm' : '0.01"'}.</div>`;
+    <div class="calnote">Highs and lows: the average of ${n.m} global model${n.m === 1 ? '' : 's'}${n.e ? ` and ${n.e} ensemble${n.e === 1 ? '' : 's'}` : ''}; the faded days past two weeks lean partly toward normal. Symbols show rain or snow only when it's more than 70% likely; otherwise sun and clouds. Chances (first 10 days) are the share of ensemble runs with at least ${m ? '0.25 mm' : '0.01"'}.</div>`;
 }
 // load it when the calendar scrolls into view (and again for a new spot)
 new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) loadCal30(); }).observe($('#cal'));
