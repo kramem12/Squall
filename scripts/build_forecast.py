@@ -751,7 +751,51 @@ def build_grids(outdir, times):
 
 
 # ---------------------------------------------------------------- main
+def fetch_extras(outdir):
+    """Small files the app can't fetch itself (no CORS on those servers):
+    n0q_palette.json  IEM's radar colour table (index k = k*0.5 - 32.5 dBZ), so the app can turn live
+                      radar tiles back into dBZ and draw them in Squall's own colours
+    fronts_srp.txt    WPC's coded short-range front forecast, every 6-12 h out to ~2.5 days"""
+    import struct
+    for back in (15, 20, 30, 45, 60, 90):
+        t = NOW - dt.timedelta(minutes=back)
+        t = t.replace(minute=t.minute // 5 * 5, second=0, microsecond=0)
+        url = f"https://mesonet.agron.iastate.edu/archive/data/{t:%Y/%m/%d}/GIS/uscomp/n0q_{t:%Y%m%d%H%M}.png"
+        try:
+            r = SESSION.get(url, headers={"Range": "bytes=0-65535"}, timeout=40)
+            if r.status_code not in (200, 206):
+                continue
+            b, i = r.content, 8
+            while i + 8 <= len(b):
+                n, kind = struct.unpack(">I4s", b[i:i + 8])
+                if kind == b"PLTE":
+                    pal = b[i + 8:i + 8 + n]
+                    rgb = [list(pal[k:k + 3]) for k in range(0, len(pal) - 2, 3)]
+                    with open(os.path.join(outdir, "n0q_palette.json"), "w") as f:
+                        json.dump({"source": url, "rgb": rgb}, f, separators=(",", ":"))
+                    log("radar palette", len(rgb), "colours from", url)
+                    break
+                i += 12 + n
+            else:
+                continue
+            break
+        except Exception as e:
+            log("palette:", e)
+    try:
+        r = SESSION.get("https://www.wpc.ncep.noaa.gov/basicwx/coded_srp.txt", timeout=30)
+        r.raise_for_status()
+        with open(os.path.join(outdir, "fronts_srp.txt"), "w") as f:
+            f.write(r.text)
+        log("fronts bulletin", len(r.text), "bytes")
+    except Exception as e:
+        log("fronts bulletin:", e)
+
+
 def nowcast_only(outdir):
+    try:
+        fetch_extras(outdir)
+    except Exception as e:
+        log("extras:", e)
     path = os.path.join(outdir, "manifest.json")
     manifest = json.load(open(path))
     run, frames = build_nowcast(outdir)
@@ -769,6 +813,10 @@ def main():
         return nowcast_only(sys.argv[1])
     outdir = sys.argv[1] if len(sys.argv) > 1 else "_site/data"
     os.makedirs(outdir, exist_ok=True)
+    try:
+        fetch_extras(outdir)
+    except Exception as e:
+        log("extras:", e)
     frames, wide, runs, errors = [], [], {}, []
     try:
         runs["hrrr"] = build_hrrr(outdir, frames).isoformat()

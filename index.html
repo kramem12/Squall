@@ -280,10 +280,17 @@ let stamp = Date.now();
 // echoes (under 10 dBZ) removed, values blended smoothly when zoomed in, and coloured rain/snow/ice
 // like the forecast (precipitation type from the latest HRRR run, as in the 6-hour forecast).
 const LIVE = { lut: null, near: new Map(), type: null, parents: new Map() };
-LIVE.ready = new Promise((res) => {
+LIVE.ready = fetch('data/n0q_palette.json', { cache: 'no-cache' }).then((r) => r.ok ? r.json() : null).then((p) => {
+  // IEM's colour table (copied by the build): index k is k*0.5 - 32.5 dBZ, i.e. Squall's code k - 45
+  if (!p || !p.rgb || p.rgb.length < 200) return rampLut();
+  const lut = new Map(); p.rgb.forEach(([r, g, b], k) => { if (k < 1) return; const key = (r << 16) | (g << 8) | b; if (!lut.has(key)) lut.set(key, k - 45); });
+  LIVE.lut = lut; LIVE.rampW = 'palette';
+}).catch(rampLut);
+function rampLut() { return new Promise((res) => {
   const i = new Image(); i.crossOrigin = 'anonymous';
   i.onload = () => { try {
     const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight; const x = c.getContext('2d'); x.drawImage(i, 0, 0);
+    if (Math.max(c.width, c.height) < 240) throw new Error('ramp too small');
     const W = c.width, row = x.getImageData(0, Math.floor(c.height / 2), W, 1).data, lut = new Map();
     // the ramp: colour index k (k = 0 no data) is k*0.5 - 32.5 dBZ, which is Squall's code k - 45
     const idx = (xp) => W >= 256 ? xp : W >= 240 ? xp + 1 : Math.round(xp * 255 / (W - 1));
@@ -292,7 +299,7 @@ LIVE.ready = new Promise((res) => {
     LIVE.lut = lut.size > 100 ? lut : null; LIVE.rampW = W;
   } catch { LIVE.lut = null; } res(); };
   i.onerror = () => res(); i.src = 'https://mesonet.agron.iastate.edu/docs/nexrad_mosaic/n0q_ramp.png';
-});
+}); }
 function liveCode(r, g, b) {                 // tile colour -> code; near-misses go to the closest ramp colour
   const key = (r << 16) | (g << 8) | b; let c = LIVE.lut.get(key); if (c !== undefined) return c;
   c = LIVE.near.get(key); if (c !== undefined) return c;
@@ -1296,13 +1303,13 @@ async function loadFronts() {
       const api = 'https://api.weather.gov/products/types/COD/locations/';
       const list = async (loc) => ((await getJSON(api + loc, { headers: { Accept: 'application/ld+json' } }))['@graph'] || []);
       const [ana, srp] = await Promise.all([list('SUS'), list('SRP')]);
-      const want = [...ana.slice(0, 6), ...srp.slice(0, 1)], nAna = Math.min(6, ana.length);
+      const want = [...ana.slice(0, 6), ...srp.slice(0, 2)], nAna = Math.min(6, ana.length);
       const docs = await Promise.all(want.map((p) => getJSON(p['@id'] || `https://api.weather.gov/products/${p.id}`).catch(() => null)));
       const sets = [];
       docs.forEach((d, i) => { if (d && d.productText) parseCoded(d.productText, d.issuanceTime).forEach((s) => { s.ana = i < nAna; sets.push(s); }); });
       // WPC's own copy of the forecast bulletin carries more times (out to ~2½ days) than the NWS feed
-      try { const r = await fetch('https://www.wpc.ncep.noaa.gov/basicwx/coded_srp.txt', { cache: 'no-cache' });
-        if (r.ok) parseCoded(await r.text(), new Date().toISOString()).forEach((s) => { s.ana = false; sets.push(s); }); } catch { }
+      try { const r = await fetch('data/fronts_srp.txt', { cache: 'no-cache' });
+        if (r.ok) parseCoded(await r.text(), new Date(r.headers.get('last-modified') || Date.now()).toISOString()).forEach((s) => { s.ana = false; sets.push(s); }); } catch { }
       // one map per time: analyses before forecasts, and the more detailed bulletin when two cover the same time
       const by = new Map();
       sets.sort((a, b) => (b.ana - a.ana) || (b.items.reduce((n, i) => n + i.pts.length, 0) - a.items.reduce((n, i) => n + i.pts.length, 0)))

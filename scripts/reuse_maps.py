@@ -42,6 +42,11 @@ def get(name):
 
 with cf.ThreadPoolExecutor(8) as ex:
     list(ex.map(get, files))
+for extra in ("n0q_palette.json", "fronts_srp.txt"):     # optional small files
+    try:
+        get(extra)
+    except Exception:
+        pass
 with open(os.path.join(out, "manifest.json"), "wb") as f:
     f.write(r.content)
 print(f"reused {len(files)} map files from {site}")
