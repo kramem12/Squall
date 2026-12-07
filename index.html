@@ -313,7 +313,7 @@ function liveType(tl) {                      // precipitation type for the live 
     LIVE.type = { url: e.ty, d: x.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height, nw: tl.db.getNorthWest(), se: tl.db.getSouthEast() }; };
   i.src = e.ty;
 }
-// one decoded, de-speckled data tile (zoom 8 holds the full radar detail); shared by the tiles zoomed in on it
+// one decoded, de-speckled data tile (zoom 7 holds the full radar detail); shared by the tiles zoomed in on it
 function liveParent(layer, x, y, z) {
   const url = L.Util.template(layer._url, L.Util.extend({ x, y, z, s: '' }, layer.options));
   if (LIVE.parents.has(url)) return LIVE.parents.get(url);
@@ -346,7 +346,7 @@ const LiveTiles = L.TileLayer.extend({
     LIVE.ready.then(async () => {
       try {
         if (!LIVE.lut) throw new Error('no ramp');
-        const z = coords.z, D = Math.min(z, 8), s = z - D, f = 1 << s;
+        const z = coords.z, D = Math.min(z, 7), s = z - D, f = 1 << s;   // zoom 7 holds all the mosaic's detail; deeper zooms blend it smoothly
         const codes = await liveParent(this, coords.x >> s, coords.y >> s, D);
         const ox = (coords.x & (f - 1)) * 256 / f, oy = (coords.y & (f - 1)) * 256 / f;
         const cx = c.getContext('2d'), out = cx.createImageData(256, 256), d = out.data, pal = RV.pal, T = LIVE.type;
