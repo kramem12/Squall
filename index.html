@@ -1896,11 +1896,11 @@ function renderForecast(d, m) {
 // precipitation as hourly bars (rain green, snow blue, ice pink, like the radar) and the wind as arrows.
 // Drag or tap across it to read any hour.
 
-// ---- forecast panel colours (the radar keeps its own): temperatures read white, turn clearly blue at or below
-// freezing and warm up through amber to red when hot; chance of precipitation is sky blue with a drop for rain,
-// white with a flake for snow, pink for ice
-const PT_STOPS = [[-20, [150, 110, 255]], [0, [110, 120, 255]], [15, [80, 140, 255]], [32, [95, 170, 255]], [32.01, [226, 232, 240]],
-  [55, [255, 255, 255]], [68, [255, 236, 190]], [78, [255, 196, 110]], [88, [255, 140, 60]], [98, [255, 80, 70]], [110, [220, 50, 110]]];
+// ---- forecast panel colours (the radar keeps its own): temperatures use the map's temperature gradient,
+// except that it's a clear blue by 32°F and below (on the map's own scale 32 is a pale cyan); chance of
+// precipitation is sky blue with a drop for rain, white with a flake for snow, pink for ice
+const PT_STOPS = [[-20, [190, 150, 255]], [0, [150, 140, 255]], [20, [95, 135, 255]], [32, [70, 140, 255]], [38, [110, 210, 255]],
+  [48, [80, 225, 150]], [60, [190, 235, 80]], [70, [255, 215, 60]], [80, [255, 155, 45]], [90, [255, 90, 55]], [100, [210, 20, 60]], [110, [255, 60, 215]]];
 function panelTemp(f) {
   if (f == null || isNaN(f)) return '#fff';
   let i = 0; while (i < PT_STOPS.length - 2 && f > PT_STOPS[i + 1][0]) i++;
@@ -1978,7 +1978,7 @@ function renderOutlook(d, m) {
   s += `<rect x="0" y="${tT - 8}" width="${Math.max(0, xNow).toFixed(1)}" height="${Ht - tT + 8}" fill="rgba(16,20,28,.55)"/>`;
   s += `<line x1="${xNow}" x2="${xNow}" y1="${tT - 10}" y2="${Ht}" stroke="#fff" stroke-opacity=".7" stroke-dasharray="3 3"/>`;
   s += `<line id="ocur" x1="0" x2="0" y1="${tT - 10}" y2="${Ht}" stroke="#fff" stroke-width="1.5" opacity="0"/>`;
-  el.innerHTML = `<div class="okey"><span><b style="background:linear-gradient(90deg,#5aa9ff 0 38%,#e2e8f0 38% 70%,#ffc46e)"></b>Temperature</span><span><b style="background:${KC[0]}"></b>Rain</span><span><b style="background:${KC[1]}"></b>Snow</span><span><b style="background:${KC[2]}"></b>Ice</span><span>➤ Wind (${wu})</span></div>
+  el.innerHTML = `<div class="okey"><span><b style="background:linear-gradient(90deg,#468cff,#6ed2ff,#50e196,#ffd73c,#ff9b2d)"></b>Temperature</span><span><b style="background:${KC[0]}"></b>Rain</span><span><b style="background:${KC[1]}"></b>Snow</span><span><b style="background:${KC[2]}"></b>Ice</span><span>➤ Wind (${wu})</span></div>
     <div class="oread" id="oread"></div><div class="oscroll"><svg width="${W + 2 * OP}" height="${Ht}" viewBox="0 0 ${W + 2 * OP} ${Ht}"><g transform="translate(${OP},0)">${s}</g></svg></div>`;
   // reading: tap or drag across the chart
   const read = (i) => { i = Math.max(0, Math.min(n - 1, i)); const t = new Date(H.time[i]), p = H.precipitation_probability[i] ?? 0, k = kind(i);
