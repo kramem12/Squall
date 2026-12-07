@@ -740,7 +740,7 @@ function setLayer() {
     if (week && frames[0].time) {
       const n = frames.length - 1, pos = (t) => { let i = frames.findIndex((f) => f.time >= t); return (i < 0 ? n : i) / n; };
       const wd = (t) => new Date(t * 1000).toLocaleDateString([], { weekday: 'short' });
-      const at = (p) => `calc(12px + ${p.toFixed(4)} * (100% - 24px))`;
+      const at = (p) => `calc(2.5px + ${p.toFixed(4)} * (100% - 5px))`;   // the 5 px bar's centre runs from 2.5 px in to 2.5 px from the end
       const mid = new Date(frames[0].time * 1000); mid.setHours(24, 0, 0, 0);
       const cuts = [];
       for (let t = mid.getTime() / 1000; t < frames[n].time; t = (() => { const d = new Date(t * 1000); d.setDate(d.getDate() + 1); return d.getTime() / 1000; })()) cuts.push(t);
