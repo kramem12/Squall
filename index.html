@@ -126,13 +126,13 @@ h3{color:#8fa0b5;font-size:13px;margin:20px 16px 8px}
 .oscroll::-webkit-scrollbar{display:none}
 .oscroll svg{display:block;user-select:none;-webkit-user-select:none}
 .oscroll text{text-anchor:middle;font-family:inherit}
-.oscroll .od{font-size:12px;font-weight:700;fill:#dbe2ea}.oscroll .oi{font-size:19px}.oscroll .op{font-size:11px;font-weight:700}
+.oscroll .od{font-size:12px;font-weight:700;fill:#dbe2ea}.oscroll .oi{font-size:19px;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif}.oscroll .op{font-size:11px;font-weight:700}
 .oscroll .oh{font-size:11.5px;font-weight:700;fill:#fff}.oscroll .olo{font-size:11px;font-weight:600;fill:#aeb8c6}
 .oscroll .ow{font-size:9.5px;font-weight:600}.oscroll .ol{font-size:8.5px;fill:#6b7686;text-anchor:start}
 .oscroll .og{stroke:#252d3a;stroke-dasharray:2 3}
 #hours::-webkit-scrollbar,#favs::-webkit-scrollbar{display:none}
 .hr{flex:none;width:56px;text-align:center;display:grid;gap:3px}
-.sm{color:var(--mute);font-size:13px}.rn{color:var(--rain);font-size:13px}.ic{font-size:21px}
+.sm{color:var(--mute);font-size:13px}.rn{color:var(--rain);font-size:13px}.ic{font-size:21px;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif}
 .day{display:flex;align-items:center;gap:8px;padding:9px 16px;border-top:1px solid var(--line)}
 .day .d{width:52px;font-weight:600}.day .p{width:40px}.day .t{margin-left:auto;font-weight:600;white-space:nowrap}
 .bar{flex:1;height:5px;border-radius:3px;background:#1f2633;position:relative;min-width:40px}
@@ -150,7 +150,7 @@ h3{color:#8fa0b5;font-size:13px;margin:20px 16px 8px}
 .calg{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
 .calg .wk{text-align:center;font-size:11px;font-weight:700;color:var(--mute);padding-bottom:2px}
 .calg .cd{position:relative;background:#1a202b;border-radius:8px;padding:4px 2px 5px;display:flex;flex-direction:column;align-items:center;min-height:62px;line-height:1.15}
-.calg .wi{position:absolute;top:3px;right:3px;font-size:11.5px;line-height:1}
+.calg .wi{position:absolute;top:3px;right:3px;font-size:11.5px;line-height:1;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif}
 .calg .cd.off{background:transparent}
 .calg .cd.now{box-shadow:inset 0 0 0 1.5px #fff}
 .calg .cd.far{opacity:.72}
@@ -242,7 +242,6 @@ input[type=range]{width:140px;accent-color:var(--blue)}
   <div id="body">
     <div id="favwrap"></div>
     <h3>Next 10 days</h3><div id="outlook"></div>
-    <h3>10 days</h3><div id="days"></div>
     <h3>Graphs · next 7 days</h3><div id="graphs"></div>
     <h3>Details</h3><div id="grid"></div>
     <h3>30-day outlook</h3><div id="cal"></div>
@@ -755,7 +754,7 @@ window.squall = { map, RV,             // handles for the site check: is any rad
   fronts: () => frontSets.map((x) => new Date(x.t * 1000).toISOString().slice(5, 16) + (x.ana ? ' A' : ' F') + ' ' + x.items.length),
   live: () => { if (!LIVE.lut) return { lut: null, rampW: LIVE.rampW }; const inv = {}; LIVE.lut.forEach((v, k) => { if ([30, 40, 60, 80, 100, 120].includes(v)) inv[v] = '#' + k.toString(16).padStart(6, '0'); });
     return { lut: LIVE.lut.size, rampW: LIVE.rampW, colours: inv, type: !!LIVE.type, parents: LIVE.parents.size }; },
-  cal: () => calStatus, calLoad: () => loadCal30(true),
+  cal: () => calStatus, calLoad: () => loadCal30(true), outlook: () => outStatus,
   onScreen: () => (RV.ok && RV.any()) || [...visible, ...leaving].some((l) => map.hasLayer(l) && layerReady(l) && l.options.opacity > 0) };
 // ---- frame display: preload a few frames ahead, fade the new frame in on top of the old one
 // (which stays fully visible underneath, so the radar never dims or flashes), then hide the old one.
@@ -1840,11 +1839,11 @@ function renderFavs() {
 }
 
 // ---------- forecast ----------
-const WX = { 0: ['Clear', '☀️'], 1: ['Mostly clear', '🌤'], 2: ['Partly cloudy', '⛅'], 3: ['Overcast', '☁️'], 45: ['Fog', '🌫'], 48: ['Freezing fog', '🌫'],
-  51: ['Light drizzle', '🌦'], 53: ['Drizzle', '🌦'], 55: ['Heavy drizzle', '🌧'], 56: ['Freezing drizzle', '🌧'], 57: ['Freezing drizzle', '🌧'],
-  61: ['Light rain', '🌦'], 63: ['Rain', '🌧'], 65: ['Heavy rain', '🌧'], 66: ['Freezing rain', '🌧'], 67: ['Freezing rain', '🌧'],
-  71: ['Light snow', '🌨'], 73: ['Snow', '🌨'], 75: ['Heavy snow', '❄️'], 77: ['Snow grains', '🌨'], 80: ['Showers', '🌦'], 81: ['Showers', '🌧'],
-  82: ['Violent showers', '⛈'], 85: ['Snow showers', '🌨'], 86: ['Heavy snow showers', '❄️'], 95: ['Thunderstorm', '⛈'], 96: ['T-storm with hail', '⛈'], 99: ['T-storm, heavy hail', '⛈'] };
+const WX = { 0: ['Clear', '☀️'], 1: ['Mostly clear', '🌤️'], 2: ['Partly cloudy', '⛅️'], 3: ['Overcast', '☁️'], 45: ['Fog', '🌫️'], 48: ['Freezing fog', '🌫️'],
+  51: ['Light drizzle', '🌦️'], 53: ['Drizzle', '🌦️'], 55: ['Heavy drizzle', '🌧️'], 56: ['Freezing drizzle', '🌧️'], 57: ['Freezing drizzle', '🌧️'],
+  61: ['Light rain', '🌦️'], 63: ['Rain', '🌧️'], 65: ['Heavy rain', '🌧️'], 66: ['Freezing rain', '🌧️'], 67: ['Freezing rain', '🌧️'],
+  71: ['Light snow', '🌨️'], 73: ['Snow', '🌨️'], 75: ['Heavy snow', '❄️'], 77: ['Snow grains', '🌨️'], 80: ['Showers', '🌦️'], 81: ['Showers', '🌧️'],
+  82: ['Violent showers', '⛈️'], 85: ['Snow showers', '🌨️'], 86: ['Heavy snow showers', '❄️'], 95: ['Thunderstorm', '⛈️'], 96: ['T-storm with hail', '⛈️'], 99: ['T-storm, heavy hail', '⛈️'] };
 const wx = (c) => WX[c] || ['—', '·'];
 let fcReq = 0;
 async function loadForecast() {
@@ -1857,6 +1856,7 @@ async function loadForecast() {
       `&temperature_unit=${m ? 'celsius' : 'fahrenheit'}&wind_speed_unit=${m ? 'kmh' : 'mph'}&precipitation_unit=${m ? 'mm' : 'inch'}&timezone=auto&forecast_days=10`);
     if (id !== fcReq) return;
     renderForecast(d, m);
+    refineOutlook(d, m, id);
   } catch (e) { $('#sub').textContent = String(e.message).includes('429') ? 'Forecast service is busy right now. It will retry in a few minutes.' : 'Forecast unavailable. Check your connection.';
     clearTimeout(loadForecast.retry); loadForecast.retry = setTimeout(loadForecast, 5 * 60000); }
   loadSpotAlerts(lat, lon, id);
@@ -1869,11 +1869,6 @@ function renderForecast(d, m) {
   $('#sub').textContent = `${ic} ${lbl} · Feels ${Math.round(c.apparent_temperature)}° · ${compass(c.wind_direction_10m)} ${Math.round(c.wind_speed_10m)} ${wu}`;
   renderOutlook(d, m);
   const D = d.daily, lo = Math.min(...D.temperature_2m_min), hi = Math.max(...D.temperature_2m_max), span = Math.max(1, hi - lo);
-  $('#days').innerHTML = D.time.map((t, i) => { const a = D.temperature_2m_min[i], b = D.temperature_2m_max[i];
-    return `<div class="day"><span class="d">${i ? new Date(t + 'T12:00').toLocaleDateString([], { weekday: 'short' }) : 'Today'}</span>
-      <span class="ic">${wx(D.weather_code[i])[1]}</span><span class="rn p">${pChance(D.precipitation_probability_max[i] ?? 0, D.snowfall_sum && D.snowfall_sum[i] > 0 && !(D.rain_sum && D.rain_sum[i] > 0) ? 1 : 0)}</span>
-      <span class="sm" style="width:28px;text-align:right">${Math.round(a)}°</span><span class="bar"><i style="left:${(a - lo) / span * 100}%;right:${100 - (b - lo) / span * 100}%"></i></span>
-      <span class="t">${Math.round(b)}°</span></div>`; }).join('');
   // week graphs: temperature + dew point, pressure, chance of precipitation
   const end = Math.min(H.time.length, now + 168), xs = H.time.slice(now, end);
   const sl = (k) => H[k].slice(now, end);
@@ -1913,8 +1908,60 @@ const PICON = [
   '<svg class="pi" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 .8v10.4M1.5 3.4l9 5.2M1.5 8.6l9-5.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></svg>',
   '<svg class="pi" viewBox="0 0 10 12" aria-hidden="true"><path d="M5 .8C3.6 3 1.6 5.2 1.6 7.6a3.4 3.4 0 0 0 6.8 0C8.4 5.2 6.4 3 5 .8z" fill="currentColor"/></svg>'];
 const pChance = (p, k) => `<span class="pch" style="color:${PCOL[k]}">${PICON[k]}${p}%</span>`;
+
+// ---- making the 10-day chart as accurate as we can: the hourly temperature and wind are the average of six
+// global models (the same ones as the 30-day outlook), then each day's curve is stretched so its high and low
+// match the 30-day outlook's consensus for that day (models + ensembles, leans removed), so both views agree.
+// The chance shown for each day is the 30-day outlook's too (share of ensemble runs with measurable precipitation).
+const OUT_MODELS = 'ecmwf_ifs025,gfs_seamless,icon_seamless,gem_seamless,ukmo_seamless,jma_seamless';
+function alignDays(times, T, byDate) {
+  const groups = new Map(); times.forEach((t, i) => { const dt = t.slice(0, 10); if (!groups.has(dt)) groups.set(dt, []); groups.get(dt).push(i); });
+  const maps = new Map();
+  groups.forEach((ix, dt) => { const c = byDate.get(dt); if (!c || c.hi == null || c.lo == null) return;
+    const v = ix.map((i) => T[i]).filter((x) => x != null); if (v.length < 18) return;
+    const mx = Math.max(...v), mn = Math.min(...v); let a = mx - mn > 0.5 ? (c.hi - c.lo) / (mx - mn) : 1; a = Math.max(0.6, Math.min(1.6, a));
+    maps.set(dt, [a, c.hi - a * mx]); });
+  const key = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return T.map((v, i) => { if (v == null) return v; const t = times[i], dt = t.slice(0, 10), own = maps.get(dt); if (!own) return v;
+    const h = +t.slice(11, 13) + +t.slice(14, 16) / 60, nb = new Date(dt + 'T12:00'); nb.setDate(nb.getDate() + (h < 12 ? -1 : 1));
+    const oth = maps.get(key(nb)) || own, w = Math.abs(h - 12) / 24;        // blend toward the neighbouring day near midnight
+    return (own[0] * (1 - w) + oth[0] * w) * v + own[1] * (1 - w) + oth[1] * w; });
+}
+async function refineOutlook(d, m, id) {
+  const { lat, lon } = state.spot;
+  const units = `&temperature_unit=${m ? 'celsius' : 'fahrenheit'}&wind_speed_unit=${m ? 'kmh' : 'mph'}&timezone=auto`;
+  const [mm, cal] = await Promise.all([
+    getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&hourly=temperature_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m&models=${OUT_MODELS}&forecast_days=10${units}`).catch(() => null),
+    calGet().catch(() => null)]);
+  if (id !== fcReq) return;
+  const H = d.hourly, H2 = { ...H }, D2 = { ...d.daily };
+  if (mm && mm.hourly && mm.hourly.time) {
+    const MH = mm.hourly, idx = new Map(MH.time.map((t, i) => [t, i]));
+    const series = (v) => Object.keys(MH).filter((k) => k.startsWith(v + '_')).map((k) => MH[k]);
+    const T = series('temperature_2m'), WS = series('wind_speed_10m'), WD = series('wind_direction_10m'), WG = series('wind_gusts_10m');
+    const avg = (arrs, j) => { let a = 0, c = 0; arrs.forEach((x) => { const v = x[j]; if (v != null) { a += v; c++; } }); return c ? a / c : null; };
+    const each = (arrs, own) => H.time.map((t, i) => { const j = idx.get(t), v = j == null ? null : avg(arrs, j); return v ?? (own ? own[i] : null); });
+    if (T.length) H2.temperature_2m = each(T, H.temperature_2m);
+    if (WS.length) H2.wind_speed_10m = each(WS, H.wind_speed_10m);
+    if (WG.length) H2.wind_gusts_10m = each(WG, H.wind_gusts_10m);
+    if (WD.length) H2.wind_direction_10m = H.time.map((t, i) => { const j = idx.get(t); if (j == null) return H.wind_direction_10m[i]; let u = 0, v = 0, c = 0;
+      WD.forEach((a, q) => { const dir = a[j]; if (dir == null) return; const sp = WS[q] && WS[q][j] != null ? WS[q][j] : 1, r = dir * Math.PI / 180; u += Math.sin(r) * sp; v += Math.cos(r) * sp; c++; });
+      return c ? (Math.atan2(u, v) * 180 / Math.PI + 360) % 360 : H.wind_direction_10m[i]; });
+    outStatus = { models: T.length };
+  }
+  if (cal && cal.days) {
+    const byDate = new Map(cal.days.map((x) => [x.date, x]));
+    H2.temperature_2m = alignDays(H2.time, H2.temperature_2m, byDate);
+    D2.precipitation_probability_max = d.daily.time.map((t, k) => { const c = byDate.get(t); return c && c.pc != null ? c.pc : d.daily.precipitation_probability_max[k]; });
+    D2.hiLo = d.daily.time.map((t) => { const c = byDate.get(t); return c && c.hi != null ? [c.hi, c.lo] : null; });
+    outStatus = { ...(outStatus || {}), aligned: D2.hiLo.filter(Boolean).length };
+  }
+  renderOutlook({ ...d, hourly: H2, daily: D2 }, m);
+}
+let outStatus = null;
 function renderOutlook(d, m) {
   const H = d.hourly, D = d.daily, el = $('#outlook'); if (!el || !H || !H.time) return;
+  const keep = el.querySelector('.oscroll') ? el.querySelector('.oscroll').scrollLeft : null;   // redrawn with better data: stay put
   const n = H.time.length, DW = innerWidth <= 600 ? 80 : 96, PX = DW / 24, W = Math.round(DW * D.time.length), OP = 16;   // OP: breathing room at both ends
   const yDay = 14, yIcon = 37, yPct = 55, tT = 80, tB = 146, bT = 156, bB = 198, wY = 214, Ht = 238;
   const temps = H.temperature_2m.map((v) => v ?? NaN), ok = temps.filter((v) => !isNaN(v));
@@ -1957,17 +2004,18 @@ function renderOutlook(d, m) {
   const hl = [];
   D.time.forEach((t, k) => { let a = -1, b = -1;
     for (let i = k * 24; i < Math.min(n, k * 24 + 24); i++) { if (isNaN(temps[i])) continue; if (a < 0 || temps[i] > temps[a]) a = i; if (b < 0 || temps[i] < temps[b]) b = i; }
-    if (a >= 0) hl.push({ i: a, v: temps[a], hi: true }, { i: b, v: temps[b], hi: false }); });
+    const t2 = D.hiLo && D.hiLo[k];
+    if (a >= 0) hl.push({ i: a, v: temps[a], hi: true, lab: t2 ? t2[0] : temps[a] }, { i: b, v: temps[b], hi: false, lab: t2 ? t2[1] : temps[b] }); });
   const lx = (x) => Math.max(13, Math.min(W - 13, x));      // keep labels inside the chart's ends
-  const box = (c) => { const x = lx(X(c.i)), y = c.hi ? Y(c.v) - 7 : Y(c.v) + 15, w = String(Math.round(c.v)).length * 7 + 8;
+  const box = (c) => { const x = lx(X(c.i)), y = c.hi ? Y(c.v) - 7 : Y(c.v) + 15, w = String(Math.round(c.lab)).length * 7 + 8;
     return [x - w / 2 - 2, y - 12, x + w / 2 + 2, y + 3]; };
   const hit = (p, q) => p[0] < q[2] && q[0] < p[2] && p[1] < q[3] && q[1] < p[3];
   const taken = D.time.map((t, k) => { const p = D.precipitation_probability_max ? D.precipitation_probability_max[k] ?? 0 : 0;
     return p >= 10 ? [k * DW + DW / 2 - 16, yPct - 12, k * DW + DW / 2 + 16, yPct + 3] : null; }).filter(Boolean);
   [...hl.filter((c) => c.hi).sort((a, b) => b.v - a.v), ...hl.filter((c) => !c.hi).sort((a, b) => a.v - b.v)].forEach((c) => {
     const bx = box(c); if (taken.some((q) => hit(q, bx))) return; taken.push(bx);
-    const col = panelTemp(F(c.v)), frz = F(c.v) <= 32;
-    s += `<circle cx="${X(c.i)}" cy="${Y(c.v)}" r="2.6" fill="${col}"/><text x="${lx(X(c.i))}" y="${c.hi ? Y(c.v) - 7 : Y(c.v) + 15}" class="${c.hi ? 'oh' : 'olo'}"${frz ? ` style="fill:${col}"` : ''}>${Math.round(c.v)}°</text>`; });
+    const col = panelTemp(F(c.lab)), frz = F(c.lab) <= 32;
+    s += `<circle cx="${X(c.i)}" cy="${Y(c.v)}" r="2.6" fill="${col}"/><text x="${lx(X(c.i))}" y="${c.hi ? Y(c.v) - 7 : Y(c.v) + 15}" class="${c.hi ? 'oh' : 'olo'}"${frz ? ` style="fill:${col}"` : ''}>${Math.round(c.lab)}°</text>`; });
   // wind: an arrow every 6 hours pointing the way the wind blows, coloured by speed, with the speed below
   const wcol = (v) => { const x = mph(v); return x < 8 ? '#8a96a8' : x < 15 ? '#d5dde7' : x < 25 ? '#ffd23f' : x < 35 ? '#ff8c1a' : '#ff4d4d'; };   // calm grey, breezy white, then yellow to red
   for (let i = 3; i < n; i += 6) { const v = H.wind_speed_10m && H.wind_speed_10m[i], dir = H.wind_direction_10m && H.wind_direction_10m[i]; if (v == null || dir == null) continue;
@@ -1990,7 +2038,8 @@ function renderOutlook(d, m) {
   svg.addEventListener('pointerdown', (e) => read(at(e)));
   svg.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' || e.buttons) read(at(e)); });
   read(Math.floor(cur));
-  sc.scrollLeft = Math.max(0, xNow + OP - 40);
+  sc.scrollLeft = keep != null && el.dataset.spot === `${state.spot.lat},${state.spot.lon}` ? keep : Math.max(0, xNow + OP - 40);
+  el.dataset.spot = `${state.spot.lat},${state.spot.lon}`;
 }
 // ---- week graphs, drawn at the panel's real width (redrawn when it changes) so text and lines stay crisp:
 // smooth lines, round-number gridlines, day names centred on each day, and a cursor that reads every
@@ -2062,7 +2111,7 @@ new ResizeObserver(() => { clearTimeout(drawGraphs.t); drawGraphs.t = setTimeout
 // skill fades that far out. Chance of precipitation is the share of ensemble members with at least 0.01".
 const CAL_DET = ['ecmwf_ifs025', 'gfs_seamless', 'icon_seamless', 'gem_seamless', 'ukmo_seamless', 'jma_seamless'];
 const CAL_ENS = [['ensemble', 'gfs05', 35], ['ensemble', 'gem_global', 35], ['ensemble', 'ecmwf_ifs025', 15], ['seasonal', '', 35]];
-let calKey = '', calBusy = false, calStatus = null;
+let calKey = '', calStatus = null;
 async function calFetch(url) {                  // daily arrays by date: { dates, hi: [[...]...], lo: [...], pr: [...] }
   const d = await getJSON(url), D = d.daily; if (!D || !D.time) throw new Error('no daily data');
   const pick = (v) => Object.keys(D).filter((k) => k === v || k.startsWith(v + '_')).filter((k) => !/_(spread|p\d+)$/.test(k)).map((k) => D[k]).filter((a) => Array.isArray(a) && a.some((x) => x != null));
@@ -2094,14 +2143,7 @@ async function calClouds(loc, lat) {             // [{ dates, cc: [percent per d
   return out;
 }
 const calMean = (arrs, i) => { let s = 0, n = 0; arrs.forEach((a) => { const v = a[i]; if (v != null && !isNaN(v)) { s += v; n++; } }); return n ? s / n : null; };
-async function loadCal30(force) {
-  const el = $('#cal'); if (!el) return;
-  const { lat, lon } = state.spot, m = metric(), key = `${lat.toFixed(2)},${lon.toFixed(2)},${m ? 'c' : 'f'}`;
-  if (!force && (key === calKey || calBusy)) return;
-  calKey = key;
-  const cached = store.get('cal30', null);
-  if (cached && cached.key === key && cached.v === 2 && Date.now() - cached.at < 3 * 3600e3) { renderCal30(cached.days, cached.n, m); return; }
-  calBusy = true; el.innerHTML = '<div class="calnote">Gathering forecasts…</div>';
+async function calCompute(key, lat, lon, m) {
   const loc = `latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}&timezone=auto&temperature_unit=${m ? 'celsius' : 'fahrenheit'}&precipitation_unit=${m ? 'mm' : 'inch'}`;
   const dv = 'daily=temperature_2m_max,temperature_2m_min,precipitation_sum';
   const opt = (p) => p.catch(() => null);
@@ -2111,9 +2153,8 @@ async function loadCal30(force) {
     try { return await calFetch(`${base}&forecast_days=${n}`); } catch { return await calFetch(`${base}&forecast_days=${Math.min(n, 15)}`); } })())));
   const now = new Date(), y = now.getFullYear(), iso = (dt) => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
   const norm = opt(calFetch(`https://archive-api.open-meteo.com/v1/archive?${loc}&daily=temperature_2m_max,temperature_2m_min&start_date=${y - 10}-01-01&end_date=${y - 1}-12-31`));
-  const [D, E, N, C] = await Promise.all([det, ens, norm, calClouds(loc, lat).catch(() => [])]); calBusy = false;
+  const [D, E, N, C] = await Promise.all([det, ens, norm, calClouds(loc, lat).catch(() => [])]);
   calStatus = { models: CAL_DET.filter((x, i) => D[i]), ensembles: CAL_ENS.filter((x, i) => E[i]).map((x) => x[1] || x[0]), normals: !!N, members: E.map((e) => e ? e.hi.length : 0), clouds: C.length };
-  if (key !== calKey) return;
   const days = [], today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   for (let k = 0; k < 30; k++) { const dt = new Date(today); dt.setDate(today.getDate() + k); days.push({ date: iso(dt) }); }
   const at = (src, date) => src ? src.dates.indexOf(date) : -1;
@@ -2153,8 +2194,29 @@ async function loadCal30(force) {
     let cs = 0, cw = 0; C.forEach((c) => { const i = c.dates.indexOf(dd.date); if (i >= 0 && c.cc[i] != null) { cs += c.w * c.cc[i]; cw += c.w; } });
     dd.cc = cw ? cs / cw : null;
   });
-  store.set('cal30', { v: 2, key, at: Date.now(), days, n: sources });
-  renderCal30(days, sources, m);
+  const out = { v: 2, key, at: Date.now(), days, n: sources };
+  if (days.some((d) => d.hi != null)) store.set('cal30', out);
+  return out;
+}
+// the 30-day consensus for the chosen spot, shared by the calendar and the 10-day chart (cached 3 hours)
+let calPromise = null;
+function calGet(force) {
+  const { lat, lon } = state.spot, m = metric(), key = `${lat.toFixed(2)},${lon.toFixed(2)},${m ? 'c' : 'f'}`;
+  const cached = store.get('cal30', null);
+  if (!force && cached && cached.key === key && cached.v === 2 && Date.now() - cached.at < 3 * 3600e3) return Promise.resolve(cached);
+  if (calPromise && calPromise.key === key) return calPromise;
+  const p = calCompute(key, lat, lon, m); p.key = key; calPromise = p;
+  p.catch(() => {}).finally(() => { if (calPromise === p) calPromise = null; });
+  return p;
+}
+async function loadCal30(force) {
+  const el = $('#cal'); if (!el) return;
+  const m = metric(), key = `${state.spot.lat.toFixed(2)},${state.spot.lon.toFixed(2)},${m ? 'c' : 'f'}`;
+  if (!force && calKey === key) return;
+  calKey = key;
+  if (!el.querySelector('.calg')) el.innerHTML = '<div class="calnote">Gathering forecasts…</div>';
+  try { const c = await calGet(force); if (c.key !== calKey) return; renderCal30(c.days, c.n, m); }
+  catch { if (calKey === key) el.innerHTML = '<div class="calnote">The 30-day outlook is unavailable right now.</div>'; }
 }
 function renderCal30(days, n, m) {
   const el = $('#cal'); if (!el) return;
@@ -2171,7 +2233,7 @@ function renderCal30(days, n, m) {
     const snow = F(d.hi) <= 34, pc = k < 10 && d.pc != null && d.pc >= 10 ? `<span class="pc">${pChance(d.pc, snow ? 1 : 0)}</span>` : '<span class="pc"></span>';
     // the day's symbol: rain or snow only when it's over 80% likely; otherwise sun and clouds from cloud cover
     const sym = d.pc != null && d.pc > 80 ? (snow ? ['🌨️', 'Snow'] : ['🌧️', 'Rain']) : d.cc == null ? null
-      : d.cc <= 30 ? ['☀️', 'Sunny'] : d.cc <= 70 ? ['⛅', 'Partly cloudy'] : ['☁️', 'Cloudy'];
+      : d.cc <= 30 ? ['☀️', 'Sunny'] : d.cc <= 70 ? ['⛅️', 'Partly cloudy'] : ['☁️', 'Cloudy'];
     const lo = F(d.lo) <= 32 ? ` style="color:${panelTemp(F(d.lo))}"` : '';
     cells.push(`<div class="cd${k === 0 ? ' now' : ''}${k > 15 ? ' far' : ''}"><span class="dn">${dn}</span>${sym ? `<span class="wi" title="${sym[1]}" aria-label="${sym[1]}">${sym[0]}</span>` : ''}<b style="color:${panelTemp(F(d.hi))}">${Math.round(d.hi)}°</b><span class="lo"${lo}>${Math.round(d.lo)}°</span>${pc}</div>`);
   });

@@ -257,9 +257,9 @@ def run(p, name, opts):
     click('[data-pf="now"]'); page.wait_for_timeout(1500)
     js("() => document.querySelector('#handle').dispatchEvent(new PointerEvent('pointerup'))")
     page.wait_for_timeout(1500)
-    test("forecast panel opens with the 10-day outlook chart, 10-day list and graphs", lambda: (
-        count("#outlook svg") == 1 and count("#outlook svg text.oh") >= 5 and count("#days .day") >= 7 and count("#graphs svg") == 3,
-        "outlook=%s highs=%s days=%s graphs=%s" % (count("#outlook svg"), count("#outlook svg text.oh"), count("#days .day"), count("#graphs svg"))))
+    test("forecast panel opens with the 10-day outlook chart and graphs", lambda: (
+        count("#outlook svg") == 1 and count("#outlook svg text.oh") >= 5 and count("#graphs svg") == 3,
+        "outlook=%s highs=%s graphs=%s" % (count("#outlook svg"), count("#outlook svg text.oh"), count("#graphs svg"))))
     shot("forecast-sheet")
 
     # ---- can the page read live-radar pixels (needed to recolour them)? and fronts
@@ -274,6 +274,7 @@ def run(p, name, opts):
       out.live = (window.squall && squall.live) ? squall.live() : 'n/a';
       if (window.squall && squall.calLoad) { try { await squall.calLoad(); } catch (e) { out.calErr = String(e); } }
       out.cal = (window.squall && squall.cal) ? squall.cal() : 'n/a';
+      out.outlook = (window.squall && squall.outlook) ? squall.outlook() : 'n/a';
       return out; }""")
 
     # ---- published data
