@@ -756,14 +756,14 @@ function setLayer() {
       const mid = new Date(frames[0].time * 1000); mid.setHours(24, 0, 0, 0);
       const cuts = [];
       for (let t = mid.getTime() / 1000; t < frames[n].time; t = (() => { const d = new Date(t * 1000); d.setDate(d.getDate() + 1); return d.getTime() / 1000; })()) cuts.push(t);
-      cuts.forEach((t, k) => {
-        const p = pos(t), q = k + 1 < cuts.length ? pos(cuts[k + 1]) : 1;
-        days += `<i style="left:${at(p)}"></i>`;
-        if ((q - p) * 7 > 0.55) days += `<b style="left:${at((p + q) / 2)}">${wd(t)}</b>`;   // skip a label with no room (a partial last day)
-      });
+      // label every day's stretch, today's included; the last (partial) day is named at the end instead
+      const segs = [[frames[0].time, 0, cuts.length ? pos(cuts[0]) : 1], ...cuts.map((t, k) => [t, pos(t), k + 1 < cuts.length ? pos(cuts[k + 1]) : 1])];
+      cuts.forEach((t) => { days += `<i style="left:${at(pos(t))}"></i>`; });
+      segs.slice(0, -1).forEach(([t, p, q]) => { days += `<b style="left:${at((p + q) / 2)}" data-w="${q - p}" data-d="${wd(t)}"></b>`; });
       endLabel = wd(frames[n].time);
     }
     $('#ticks').innerHTML = `<span>${frames[0].label}</span><div id="trk"><input type="range" id="scrub" min="0" max="${frames.length - 1}" step="1" value="${frame}" aria-label="Scroll through radar frames" style="--trk:${grad}"><div id="dmarks" aria-hidden="true">${days}</div></div><span>${endLabel}</span>`;
+    dayLabels();
     const sc = $('#scrub');
     const pause = () => { if (playing) { playing = false; clearInterval(timer); $('#pi').textContent = '▶'; } };
     sc.addEventListener('pointerdown', pause); sc.addEventListener('touchstart', pause, { passive: true });
@@ -774,6 +774,12 @@ function setLayer() {
   startTimer();
   showFrame();
 }
+// day names on the 7-day slider: "Wed" where there's room, "W" where it's tight
+function dayLabels() {
+  const trk = $('#trk'); if (!trk) return; const W = trk.clientWidth - 5;
+  trk.querySelectorAll('#dmarks b').forEach((b) => { const px = +b.dataset.w * W, d = b.dataset.d; b.textContent = px >= 19 ? d : px >= 8 ? d[0] : ''; });
+}
+addEventListener('resize', dayLabels);
 function startTimer() {
   clearInterval(timer);
   const week = state.layer === 'radar' && state.mode === 'week';
