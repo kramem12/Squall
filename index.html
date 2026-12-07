@@ -158,6 +158,7 @@ h3{color:#8fa0b5;font-size:13px;margin:20px 16px 8px}
 .calg .lo{font-size:12px;color:#aeb8c6}
 .calg .pc{font-size:10.5px;font-weight:700;min-height:12px}
 .calnote{font-size:11.5px;color:var(--mute);margin:8px 4px 0;line-height:1.35}
+.pch{white-space:nowrap;font-weight:700}.pch .pi{width:.72em;height:.86em;vertical-align:-.08em;margin-right:1px}
 #grid div{background:#1a202b;border-radius:10px;padding:8px 10px}
 #grid b{display:block;font-size:16px;margin-top:2px}
 .al{margin:0 16px 8px;padding:10px;background:#1c2230;border-left:4px solid;border-radius:6px}
@@ -1869,19 +1870,19 @@ function renderForecast(d, m) {
   const D = d.daily, lo = Math.min(...D.temperature_2m_min), hi = Math.max(...D.temperature_2m_max), span = Math.max(1, hi - lo);
   $('#days').innerHTML = D.time.map((t, i) => { const a = D.temperature_2m_min[i], b = D.temperature_2m_max[i];
     return `<div class="day"><span class="d">${i ? new Date(t + 'T12:00').toLocaleDateString([], { weekday: 'short' }) : 'Today'}</span>
-      <span class="ic">${wx(D.weather_code[i])[1]}</span><span class="rn p">${D.precipitation_probability_max[i] ?? 0}%</span>
+      <span class="ic">${wx(D.weather_code[i])[1]}</span><span class="rn p">${pChance(D.precipitation_probability_max[i] ?? 0, D.snowfall_sum && D.snowfall_sum[i] > 0 && !(D.rain_sum && D.rain_sum[i] > 0) ? 1 : 0)}</span>
       <span class="sm" style="width:28px;text-align:right">${Math.round(a)}°</span><span class="bar"><i style="left:${(a - lo) / span * 100}%;right:${100 - (b - lo) / span * 100}%"></i></span>
       <span class="t">${Math.round(b)}°</span></div>`; }).join('');
   // week graphs: temperature + dew point, pressure, chance of precipitation
   const end = Math.min(H.time.length, now + 168), xs = H.time.slice(now, end);
   const sl = (k) => H[k].slice(now, end);
   const tF = (v) => m ? v * 1.8 + 32 : v, wc = sl('weather_code'), sn = H.snowfall ? sl('snowfall') : [], tt = sl('temperature_2m');
-  const kindCol = (i) => [56, 57, 66, 67].includes(wc[i]) ? '#ff8fd6' : (sn[i] > 0 || tF(tt[i]) <= 33) ? '#5aa9ff' : '#38b83c';   // like the radar
+  const kindCol = (i) => PCOL[[56, 57, 66, 67].includes(wc[i]) ? 2 : (sn[i] > 0 || tF(tt[i]) <= 33) ? 1 : 0];
   graphData = [
-    { xs, fmt: (v) => Math.round(v) + '°', series: [{ vals: tt, col: '#ff8c1a', name: 'Temperature' }, { vals: sl('dew_point_2m'), col: '#4ee38a', name: 'Dew point' }] },
+    { xs, fmt: (v) => Math.round(v) + '°', series: [{ vals: tt, col: '#ff8c1a', name: 'Temperature' }, { vals: sl('dew_point_2m'), col: '#5ac8fa', name: 'Dew point' }] },
     { xs, fmt: (v, r) => m ? Math.round(v) + (r ? ' mb' : '') : v.toFixed(2) + (r ? ' in' : ''), series: [{ vals: sl('pressure_msl').map((v) => m ? v : v * 0.02953), col: '#c9a7ff', name: `Pressure (${m ? 'mb' : 'inHg'})` }] },
-    { xs, fmt: (v) => Math.round(v) + '%', range: [0, 100], bars: true, series: [{ vals: sl('precipitation_probability').map((v) => v ?? 0), col: '#38b83c', colOf: kindCol,
-      key: 'linear-gradient(90deg,#38b83c 33%,#5aa9ff 33% 66%,#ff8fd6 66%)', name: 'Chance of precipitation' }] },
+    { xs, fmt: (v) => Math.round(v) + '%', range: [0, 100], bars: true, series: [{ vals: sl('precipitation_probability').map((v) => v ?? 0), col: PCOL[0], colOf: kindCol,
+      key: `linear-gradient(90deg,${PCOL[0]} 33%,${PCOL[1]} 33% 66%,${PCOL[2]} 66%)`, name: 'Chance of precipitation' }] },
   ];
   drawGraphs();
   const tm = (s) => new Date(s).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -1893,6 +1894,24 @@ function renderForecast(d, m) {
 // ---- 10-day outlook: one scrollable chart with the temperature as a continuous line, the chance of
 // precipitation as hourly bars (rain green, snow blue, ice pink, like the radar) and the wind as arrows.
 // Drag or tap across it to read any hour.
+
+// ---- forecast panel colours (the radar keeps its own): temperatures read white, turn clearly blue at or below
+// freezing and warm up through amber to red when hot; chance of precipitation is sky blue with a drop for rain,
+// white with a flake for snow, pink for ice
+const PT_STOPS = [[-20, [150, 110, 255]], [0, [110, 120, 255]], [15, [80, 140, 255]], [32, [95, 170, 255]], [32.01, [226, 232, 240]],
+  [55, [255, 255, 255]], [68, [255, 236, 190]], [78, [255, 196, 110]], [88, [255, 140, 60]], [98, [255, 80, 70]], [110, [220, 50, 110]]];
+function panelTemp(f) {
+  if (f == null || isNaN(f)) return '#fff';
+  let i = 0; while (i < PT_STOPS.length - 2 && f > PT_STOPS[i + 1][0]) i++;
+  const [a, ca] = PT_STOPS[i], [b, cb] = PT_STOPS[i + 1], k = Math.max(0, Math.min(1, (f - a) / (b - a)));
+  return `rgb(${ca.map((c, j) => Math.round(c + (cb[j] - c) * k)).join(',')})`;
+}
+const PCOL = ['#5ac8fa', '#e8f2ff', '#ff8fd6'];             // rain, snow, ice
+const PICON = [
+  '<svg class="pi" viewBox="0 0 10 12" aria-hidden="true"><path d="M5 .8C3.6 3 1.6 5.2 1.6 7.6a3.4 3.4 0 0 0 6.8 0C8.4 5.2 6.4 3 5 .8z" fill="currentColor"/></svg>',
+  '<svg class="pi" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 .8v10.4M1.5 3.4l9 5.2M1.5 8.6l9-5.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></svg>',
+  '<svg class="pi" viewBox="0 0 10 12" aria-hidden="true"><path d="M5 .8C3.6 3 1.6 5.2 1.6 7.6a3.4 3.4 0 0 0 6.8 0C8.4 5.2 6.4 3 5 .8z" fill="currentColor"/></svg>'];
+const pChance = (p, k) => `<span class="pch" style="color:${PCOL[k]}">${PICON[k]}${p}%</span>`;
 function renderOutlook(d, m) {
   const H = d.hourly, D = d.daily, el = $('#outlook'); if (!el || !H || !H.time) return;
   const n = H.time.length, DW = innerWidth <= 600 ? 80 : 96, PX = DW / 24, W = Math.round(DW * D.time.length), OP = 16;   // OP: breathing room at both ends
@@ -1905,7 +1924,7 @@ function renderOutlook(d, m) {
   const idx = (s) => (new Date(s) - new Date(H.time[0])) / 3600000;      // hours since the chart's start (local times)
   const cur = d.current && d.current.time ? Math.max(0, idx(d.current.time)) : 0, xNow = (cur + .5) * PX;
   const kind = (i) => [56, 57, 66, 67].includes(H.weather_code[i]) ? 2 : (H.snowfall && H.snowfall[i] > 0) || F(temps[i]) <= 33 ? 1 : 0;
-  const KC = ['#38b83c', '#5aa9ff', '#ff8fd6'];
+  const KC = PCOL;
   let s = '';
   // daylight bands, day dividers, day names, icons, each day's top chance
   D.time.forEach((t, k) => {
@@ -1915,7 +1934,8 @@ function renderOutlook(d, m) {
     const dd = new Date(t + 'T12:00'), name = k ? `${dd.toLocaleDateString([], { weekday: 'short' })} ${dd.getDate()}` : 'Today';
     s += `<text x="${x0 + DW / 2}" y="${yDay}" class="od">${esc(name)}</text><text x="${x0 + DW / 2}" y="${yIcon}" class="oi">${wx(D.weather_code[k])[1]}</text>`;
     const p = D.precipitation_probability_max ? D.precipitation_probability_max[k] ?? 0 : 0;
-    if (p >= 10) { const sn = D.snowfall_sum && D.snowfall_sum[k] > 0 && !(D.rain_sum && D.rain_sum[k] > 0); s += `<text x="${x0 + DW / 2}" y="${yPct}" class="op" fill="${sn ? KC[1] : KC[0]}">${p}%</text>`; }
+    if (p >= 10) { const sn = D.snowfall_sum && D.snowfall_sum[k] > 0 && !(D.rain_sum && D.rain_sum[k] > 0), c = sn ? KC[1] : KC[0], cx = x0 + DW / 2;
+      s += `<g transform="translate(${cx - 15},${yPct - 9})" color="${c}">${PICON[sn ? 1 : 0].replace('<svg', '<svg width="9" height="11"')}</g><text x="${cx + 5}" y="${yPct}" class="op" fill="${c}">${p}%</text>`; }
   });
   // chance-of-precipitation bars, one per hour
   s += `<line x1="0" x2="${W}" y1="${bT}" y2="${bT}" class="og"/><line x1="0" x2="${W}" y1="${(bT + bB) / 2}" y2="${(bT + bB) / 2}" class="og"/><line x1="0" x2="${W}" y1="${bB}" y2="${bB}" stroke="#2f3848"/>`;
@@ -1927,7 +1947,7 @@ function renderOutlook(d, m) {
   let path = `M${P[0][0].toFixed(1)},${P[0][1].toFixed(1)}`;
   for (let i = 0; i < P.length - 1; i++) { const p0 = P[Math.max(0, i - 1)], p1 = P[i], p2 = P[i + 1], p3 = P[Math.min(P.length - 1, i + 2)];
     path += `C${(p1[0] + (p2[0] - p0[0]) / 6).toFixed(1)},${(p1[1] + (p2[1] - p0[1]) / 6).toFixed(1)} ${(p2[0] - (p3[0] - p1[0]) / 6).toFixed(1)},${(p2[1] - (p3[1] - p1[1]) / 6).toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`; }
-  const stops = [0, .2, .4, .6, .8, 1].map((f) => `<stop offset="${f}" stop-color="${tempColor(F(hi - (hi - lo) * f))}"/>`).join('');
+  const stops = Array.from({ length: 21 }, (_, j) => j / 20).map((f) => `<stop offset="${f}" stop-color="${panelTemp(F(hi - (hi - lo) * f))}"/>`).join('');
   s = `<defs><linearGradient id="otg" gradientUnits="userSpaceOnUse" x1="0" y1="${Y(hi)}" x2="0" y2="${Y(lo)}">${stops}</linearGradient></defs>` + s;
   s += `<path d="${path}L${P[P.length - 1][0].toFixed(1)},${tB}L${P[0][0].toFixed(1)},${tB}Z" fill="url(#otg)" opacity=".13"/><path d="${path}" fill="none" stroke="url(#otg)" stroke-width="2.6" stroke-linejoin="round"/>`;
   // each day's high and low, marked on the line. Two days' highs (or lows) a few hours apart around
@@ -1945,9 +1965,10 @@ function renderOutlook(d, m) {
     return p >= 10 ? [k * DW + DW / 2 - 16, yPct - 12, k * DW + DW / 2 + 16, yPct + 3] : null; }).filter(Boolean);
   [...hl.filter((c) => c.hi).sort((a, b) => b.v - a.v), ...hl.filter((c) => !c.hi).sort((a, b) => a.v - b.v)].forEach((c) => {
     const bx = box(c); if (taken.some((q) => hit(q, bx))) return; taken.push(bx);
-    s += `<circle cx="${X(c.i)}" cy="${Y(c.v)}" r="2.6" fill="${tempColor(F(c.v))}"/><text x="${lx(X(c.i))}" y="${c.hi ? Y(c.v) - 7 : Y(c.v) + 15}" class="${c.hi ? 'oh' : 'olo'}">${Math.round(c.v)}°</text>`; });
+    const col = panelTemp(F(c.v)), frz = F(c.v) <= 32;
+    s += `<circle cx="${X(c.i)}" cy="${Y(c.v)}" r="2.6" fill="${col}"/><text x="${lx(X(c.i))}" y="${c.hi ? Y(c.v) - 7 : Y(c.v) + 15}" class="${c.hi ? 'oh' : 'olo'}"${frz ? ` style="fill:${col}"` : ''}>${Math.round(c.v)}°</text>`; });
   // wind: an arrow every 6 hours pointing the way the wind blows, coloured by speed, with the speed below
-  const wcol = (v) => { const x = mph(v); return x < 8 ? '#8fa0b5' : x < 15 ? '#9be07a' : x < 25 ? '#ffd23f' : x < 35 ? '#ff8c1a' : '#ff4d4d'; };
+  const wcol = (v) => { const x = mph(v); return x < 8 ? '#8a96a8' : x < 15 ? '#d5dde7' : x < 25 ? '#ffd23f' : x < 35 ? '#ff8c1a' : '#ff4d4d'; };   // calm grey, breezy white, then yellow to red
   for (let i = 3; i < n; i += 6) { const v = H.wind_speed_10m && H.wind_speed_10m[i], dir = H.wind_direction_10m && H.wind_direction_10m[i]; if (v == null || dir == null) continue;
     const c = wcol(v);
     s += `<g transform="translate(${X(i).toFixed(1)},${wY}) rotate(${(dir + 180) % 360})"><path d="M0,-6.5L3.6,1.5L0,-.3L-3.6,1.5Z" fill="${c}"/><line x1="0" y1="-1" x2="0" y2="5.5" stroke="${c}" stroke-width="1.6"/></g>`;
@@ -1956,7 +1977,7 @@ function renderOutlook(d, m) {
   s += `<rect x="0" y="${tT - 8}" width="${Math.max(0, xNow).toFixed(1)}" height="${Ht - tT + 8}" fill="rgba(16,20,28,.55)"/>`;
   s += `<line x1="${xNow}" x2="${xNow}" y1="${tT - 10}" y2="${Ht}" stroke="#fff" stroke-opacity=".7" stroke-dasharray="3 3"/>`;
   s += `<line id="ocur" x1="0" x2="0" y1="${tT - 10}" y2="${Ht}" stroke="#fff" stroke-width="1.5" opacity="0"/>`;
-  el.innerHTML = `<div class="okey"><span><b style="background:linear-gradient(90deg,#5aa9ff,#9be07a,#ffd23f,#ff8c1a)"></b>Temperature</span><span><b style="background:${KC[0]}"></b>Rain</span><span><b style="background:${KC[1]}"></b>Snow</span><span><b style="background:${KC[2]}"></b>Ice</span><span>➤ Wind (${wu})</span></div>
+  el.innerHTML = `<div class="okey"><span><b style="background:linear-gradient(90deg,#5aa9ff 0 38%,#e2e8f0 38% 70%,#ffc46e)"></b>Temperature</span><span><b style="background:${KC[0]}"></b>Rain</span><span><b style="background:${KC[1]}"></b>Snow</span><span><b style="background:${KC[2]}"></b>Ice</span><span>➤ Wind (${wu})</span></div>
     <div class="oread" id="oread"></div><div class="oscroll"><svg width="${W + 2 * OP}" height="${Ht}" viewBox="0 0 ${W + 2 * OP} ${Ht}"><g transform="translate(${OP},0)">${s}</g></svg></div>`;
   // reading: tap or drag across the chart
   const read = (i) => { i = Math.max(0, Math.min(n - 1, i)); const t = new Date(H.time[i]), p = H.precipitation_probability[i] ?? 0, k = kind(i);
@@ -2116,8 +2137,9 @@ function renderCal30(days, n, m) {
   days.forEach((d, k) => {
     const dt = new Date(d.date + 'T12:00'), dn = dt.getDate() === 1 || k === 0 ? dt.toLocaleDateString([], { month: 'short', day: 'numeric' }) : dt.getDate();
     if (d.hi == null) { cells.push(`<div class="cd"><span class="dn">${dn}</span><span class="lo">—</span></div>`); return; }
-    const snow = F(d.hi) <= 34, pc = d.pc != null && d.pc >= 10 ? `<span class="pc" style="color:${snow ? '#5aa9ff' : '#4cc04f'}">${d.pc}%</span>` : '<span class="pc"></span>';
-    cells.push(`<div class="cd${k === 0 ? ' now' : ''}${k > 15 ? ' far' : ''}"><span class="dn">${dn}</span><b style="color:${tempColor(F(d.hi))}">${Math.round(d.hi)}°</b><span class="lo">${Math.round(d.lo)}°</span>${pc}</div>`);
+    const snow = F(d.hi) <= 34, pc = d.pc != null && d.pc >= 10 ? `<span class="pc">${pChance(d.pc, snow ? 1 : 0)}</span>` : '<span class="pc"></span>';
+    const lo = F(d.lo) <= 32 ? ` style="color:${panelTemp(F(d.lo))}"` : '';
+    cells.push(`<div class="cd${k === 0 ? ' now' : ''}${k > 15 ? ' far' : ''}"><span class="dn">${dn}</span><b style="color:${panelTemp(F(d.hi))}">${Math.round(d.hi)}°</b><span class="lo"${lo}>${Math.round(d.lo)}°</span>${pc}</div>`);
   });
   while (cells.length % 7) cells.push('<div class="cd off"></div>');
   const wk = [0, 1, 2, 3, 4, 5, 6].map((i) => new Date(2026, 1, 1 + i).toLocaleDateString([], { weekday: 'narrow' }));   // Feb 1 2026 is a Sunday
