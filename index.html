@@ -1862,7 +1862,7 @@ function renderForecast(d, m) {
 function renderOutlook(d, m) {
   const H = d.hourly, D = d.daily, el = $('#outlook'); if (!el || !H || !H.time) return;
   const n = H.time.length, DW = innerWidth <= 600 ? 80 : 96, PX = DW / 24, W = Math.round(DW * D.time.length);
-  const yDay = 14, yIcon = 37, yPct = 55, tT = 72, tB = 140, bT = 152, bB = 196, wY = 212, Ht = 236;
+  const yDay = 14, yIcon = 37, yPct = 55, tT = 80, tB = 146, bT = 156, bB = 198, wY = 214, Ht = 238;
   const temps = H.temperature_2m.map((v) => v ?? NaN), ok = temps.filter((v) => !isNaN(v));
   if (!ok.length) return;
   const lo = Math.min(...ok), hi = Math.max(...ok), pad = Math.max(1.5, (hi - lo) * .06);
@@ -1896,13 +1896,22 @@ function renderOutlook(d, m) {
   const stops = [0, .2, .4, .6, .8, 1].map((f) => `<stop offset="${f}" stop-color="${tempColor(F(hi - (hi - lo) * f))}"/>`).join('');
   s = `<defs><linearGradient id="otg" gradientUnits="userSpaceOnUse" x1="0" y1="${Y(hi)}" x2="0" y2="${Y(lo)}">${stops}</linearGradient></defs>` + s;
   s += `<path d="${path}L${P[P.length - 1][0].toFixed(1)},${tB}L${P[0][0].toFixed(1)},${tB}Z" fill="url(#otg)" opacity=".13"/><path d="${path}" fill="none" stroke="url(#otg)" stroke-width="2.6" stroke-linejoin="round"/>`;
-  // each day's high and low, marked on the line
+  // each day's high and low, marked on the line. Two days' highs (or lows) a few hours apart around
+  // midnight are really one peak, so they share one number; any other labels that would overlap keep
+  // the more extreme one, so nothing is ever drawn on top of another.
+  const hl = [];
   D.time.forEach((t, k) => { let a = -1, b = -1;
     for (let i = k * 24; i < Math.min(n, k * 24 + 24); i++) { if (isNaN(temps[i])) continue; if (a < 0 || temps[i] > temps[a]) a = i; if (b < 0 || temps[i] < temps[b]) b = i; }
-    if (a < 0) return;
-    const lx = (x) => Math.max(13, Math.min(W - 13, x));      // keep labels inside the chart's ends
-    s += `<circle cx="${X(a)}" cy="${Y(temps[a])}" r="2.6" fill="${tempColor(F(temps[a]))}"/><text x="${lx(X(a))}" y="${Y(temps[a]) - 7}" class="oh">${Math.round(temps[a])}°</text>`;
-    s += `<circle cx="${X(b)}" cy="${Y(temps[b])}" r="2.6" fill="${tempColor(F(temps[b]))}"/><text x="${lx(X(b))}" y="${Y(temps[b]) + 15}" class="olo">${Math.round(temps[b])}°</text>`; });
+    if (a >= 0) hl.push({ i: a, v: temps[a], hi: true }, { i: b, v: temps[b], hi: false }); });
+  const lx = (x) => Math.max(13, Math.min(W - 13, x));      // keep labels inside the chart's ends
+  const box = (c) => { const x = lx(X(c.i)), y = c.hi ? Y(c.v) - 7 : Y(c.v) + 15, w = String(Math.round(c.v)).length * 7 + 8;
+    return [x - w / 2 - 2, y - 12, x + w / 2 + 2, y + 3]; };
+  const hit = (p, q) => p[0] < q[2] && q[0] < p[2] && p[1] < q[3] && q[1] < p[3];
+  const taken = D.time.map((t, k) => { const p = D.precipitation_probability_max ? D.precipitation_probability_max[k] ?? 0 : 0;
+    return p >= 10 ? [k * DW + DW / 2 - 16, yPct - 12, k * DW + DW / 2 + 16, yPct + 3] : null; }).filter(Boolean);
+  [...hl.filter((c) => c.hi).sort((a, b) => b.v - a.v), ...hl.filter((c) => !c.hi).sort((a, b) => a.v - b.v)].forEach((c) => {
+    const bx = box(c); if (taken.some((q) => hit(q, bx))) return; taken.push(bx);
+    s += `<circle cx="${X(c.i)}" cy="${Y(c.v)}" r="2.6" fill="${tempColor(F(c.v))}"/><text x="${lx(X(c.i))}" y="${c.hi ? Y(c.v) - 7 : Y(c.v) + 15}" class="${c.hi ? 'oh' : 'olo'}">${Math.round(c.v)}°</text>`; });
   // wind: an arrow every 6 hours pointing the way the wind blows, coloured by speed, with the speed below
   const wcol = (v) => { const x = mph(v); return x < 8 ? '#8fa0b5' : x < 15 ? '#9be07a' : x < 25 ? '#ffd23f' : x < 35 ? '#ff8c1a' : '#ff4d4d'; };
   for (let i = 3; i < n; i += 6) { const v = H.wind_speed_10m && H.wind_speed_10m[i], dir = H.wind_direction_10m && H.wind_direction_10m[i]; if (v == null || dir == null) continue;
