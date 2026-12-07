@@ -1959,6 +1959,7 @@ async function refineOutlook(d, m, id) {
     H2.temperature_2m = alignDays(H2.time, H2.temperature_2m, byDate);
     D2.precipitation_probability_max = d.daily.time.map((t, k) => { const c = byDate.get(t); return c && c.pc != null ? c.pc : d.daily.precipitation_probability_max[k]; });
     D2.hiLo = d.daily.time.map((t) => { const c = byDate.get(t); return c && c.hi != null ? [c.hi, c.lo] : null; });
+    D2.sym = d.daily.time.map((t) => { const c = byDate.get(t); return c ? daySymbol(c, m) : null; });
     outStatus = { ...(outStatus || {}), aligned: D2.hiLo.filter(Boolean).length };
   }
   renderOutlook({ ...d, hourly: H2, daily: D2 }, m);
@@ -1985,7 +1986,8 @@ function renderOutlook(d, m) {
     if (sr != null && ss != null && ss > sr) s += `<rect x="${(sr * PX).toFixed(1)}" y="${tT - 8}" width="${((ss - sr) * PX).toFixed(1)}" height="${bB - tT + 8}" fill="rgba(255,255,255,.04)"/>`;
     if (k) s += `<line x1="${x0}" x2="${x0}" y1="2" y2="${Ht - 2}" stroke="#262e3c"/>`;
     const dd = new Date(t + 'T12:00'), name = k ? `${dd.toLocaleDateString([], { weekday: 'short' })} ${dd.getDate()}` : 'Today';
-    s += `<text x="${x0 + DW / 2}" y="${yDay}" class="od">${esc(name)}</text><text x="${x0 + DW / 2}" y="${yIcon}" class="oi">${wx(D.weather_code[k])[1]}</text>`;
+    const sym = D.sym && D.sym[k] ? D.sym[k][0] : wx(D.weather_code[k])[1];          // the calendar's symbol when we have it
+    s += `<text x="${x0 + DW / 2}" y="${yDay}" class="od">${esc(name)}</text><text x="${x0 + DW / 2}" y="${yIcon}" class="oi">${sym}</text>`;
     const p = D.precipitation_probability_max ? D.precipitation_probability_max[k] ?? 0 : 0;
     if (p >= 10) { const sn = D.snowfall_sum && D.snowfall_sum[k] > 0 && !(D.rain_sum && D.rain_sum[k] > 0), c = sn ? KC[1] : KC[0], cx = x0 + DW / 2;
       s += `<g transform="translate(${cx - 15},${yPct - 9})" color="${c}">${PICON[sn ? 1 : 0].replace('<svg', '<svg width="9" height="11"')}</g><text x="${cx + 5}" y="${yPct}" class="op" fill="${c}">${p}%</text>`; }
@@ -2133,19 +2135,31 @@ function clearSkyMJ(lat, date) {                 // clear-sky sunshine for a day
   const ws = Math.acos(Math.max(-1, Math.min(1, -Math.tan(phi) * Math.tan(dec))));
   return 0.75 * 24 * 60 / Math.PI * 0.082 * dr * (ws * Math.sin(phi) * Math.sin(dec) + Math.cos(phi) * Math.cos(dec) * Math.sin(ws));
 }
-async function calClouds(loc, lat) {             // [{ dates, cc: [percent per date], w }]
+async function calClouds(loc, lat) {             // [{ dates, cc: [daytime cloudiness % per date], w }]
   const out = [], opt = (p) => p.catch(() => null);
-  const asCC = (r) => r && { dates: r.dates, cc: r.dates.map((t, i) => calMean(r.arrs, i)) };
   const fromSun = (r) => r && { dates: r.dates, cc: r.dates.map((t, i) => { const rs = calMean(r.arrs, i), rso = clearSkyMJ(lat, t);
-    return rs == null || !(rso > 0.5) ? null : Math.max(0, Math.min(1, (0.95 - rs / rso) / 0.7)) * 100; }) };
-  const ens = (base) => opt(calFetchVar(`${base}&daily=cloud_cover_mean`, 'cloud_cover_mean').then(asCC)
-    .catch(() => calFetchVar(`${base}&daily=shortwave_radiation_sum`, 'shortwave_radiation_sum').then(fromSun)));
-  const [a, b, c] = await Promise.all([
-    opt(calFetchVar(`https://api.open-meteo.com/v1/forecast?${loc}&daily=cloud_cover_mean&forecast_days=16`, 'cloud_cover_mean').then(asCC)),
-    ens(`https://ensemble-api.open-meteo.com/v1/ensemble?${loc}&models=gfs05&forecast_days=35`),
-    ens(`https://seasonal-api.open-meteo.com/v1/seasonal?${loc}&forecast_days=35`)]);
+    return rs == null || !(rso > 0.5) ? null : Math.max(0, Math.min(1, (0.95 - rs / rso) / 0.65)) * 100; }) };
+  const day = (async () => {                     // main forecast: mean cloud cover over 8 AM - 5 PM, per date
+    const d = await getJSON(`https://api.open-meteo.com/v1/forecast?${loc}&hourly=cloud_cover&forecast_days=16`), H = d.hourly;
+    const sum = new Map();
+    H.time.forEach((t, i) => { const h = +t.slice(11, 13), v = H.cloud_cover[i]; if (h < 8 || h > 16 || v == null) return;
+      const k = t.slice(0, 10), a = sum.get(k) || [0, 0]; a[0] += v; a[1]++; sum.set(k, a); });
+    const dates = [...sum.keys()]; return { dates, cc: dates.map((k) => { const [v, n] = sum.get(k); return n >= 5 ? v / n : null; }) };
+  })();
+  const sun = (base) => opt(calFetchVar(`${base}&daily=shortwave_radiation_sum`, 'shortwave_radiation_sum').then(fromSun));
+  const [a, b, c] = await Promise.all([opt(day),
+    sun(`https://ensemble-api.open-meteo.com/v1/ensemble?${loc}&models=gfs05&forecast_days=35`),
+    sun(`https://seasonal-api.open-meteo.com/v1/seasonal?${loc}&forecast_days=35`)]);
   if (a) out.push({ ...a, w: 2 }); if (b) out.push({ ...b, w: 1 }); if (c) out.push({ ...c, w: 1 });
   return out;
+}
+// one rule for each day's symbol, shared by the calendar and the 10-day chart: rain or snow when it's over
+// 70% likely, otherwise daytime cloudiness: sunny up to 30%, partly cloudy up to 80%, cloudy above
+function daySymbol(d, m) {
+  const snow = d.hi != null && (m ? d.hi * 1.8 + 32 : d.hi) <= 34;
+  if (d.pc != null && d.pc > 70) return snow ? ['❄\ufe0f', 'Snow'] : ['💧', 'Rain'];
+  if (d.cc == null) return null;
+  return d.cc <= 30 ? ['☀\ufe0f', 'Sunny'] : d.cc <= 80 ? ['⛅\ufe0f', 'Partly cloudy'] : ['☁\ufe0f', 'Cloudy'];
 }
 const calMean = (arrs, i) => { let s = 0, n = 0; arrs.forEach((a) => { const v = a[i]; if (v != null && !isNaN(v)) { s += v; n++; } }); return n ? s / n : null; };
 async function calCompute(key, lat, lon, m) {
@@ -2199,7 +2213,7 @@ async function calCompute(key, lat, lon, m) {
     let cs = 0, cw = 0; C.forEach((c) => { const i = c.dates.indexOf(dd.date); if (i >= 0 && c.cc[i] != null) { cs += c.w * c.cc[i]; cw += c.w; } });
     dd.cc = cw ? cs / cw : null;
   });
-  const out = { v: 2, key, at: Date.now(), days, n: sources };
+  const out = { v: 3, key, at: Date.now(), days, n: sources };
   if (days.some((d) => d.hi != null)) store.set('cal30', out);
   return out;
 }
@@ -2208,7 +2222,7 @@ let calPromise = null;
 function calGet(force) {
   const { lat, lon } = state.spot, m = metric(), key = `${lat.toFixed(2)},${lon.toFixed(2)},${m ? 'c' : 'f'}`;
   const cached = store.get('cal30', null);
-  if (!force && cached && cached.key === key && cached.v === 2 && Date.now() - cached.at < 3 * 3600e3) return Promise.resolve(cached);
+  if (!force && cached && cached.key === key && cached.v === 3 && Date.now() - cached.at < 3 * 3600e3) return Promise.resolve(cached);
   if (calPromise && calPromise.key === key) return calPromise;
   const p = calCompute(key, lat, lon, m); p.key = key; calPromise = p;
   p.catch(() => {}).finally(() => { if (calPromise === p) calPromise = null; });
@@ -2236,16 +2250,14 @@ function renderCal30(days, n, m) {
     const dt = new Date(d.date + 'T12:00'), dn = dt.getDate() === 1 ? dt.toLocaleDateString([], innerWidth > 600 ? { month: 'short', day: 'numeric' } : { month: 'short' }) : dt.getDate();
     if (d.hi == null) { cells.push(`<div class="cd"><span class="dn">${dn}</span><span class="lo">—</span></div>`); return; }
     const snow = F(d.hi) <= 34, pc = k < 10 && d.pc != null && d.pc >= 10 ? `<span class="pc">${pChance(d.pc, snow ? 1 : 0)}</span>` : '<span class="pc"></span>';
-    // the day's symbol: rain or snow only when it's over 70% likely; otherwise sun and clouds from cloud cover
-    const sym = d.pc != null && d.pc > 70 ? (snow ? ['❄️', 'Snow'] : ['💧', 'Rain']) : d.cc == null ? null   // precipitation: just the drop or the flake
-      : d.cc <= 30 ? ['☀️', 'Sunny'] : d.cc <= 70 ? ['⛅️', 'Partly cloudy'] : ['☁️', 'Cloudy'];
+    const sym = daySymbol(d, m);
     const lo = F(d.lo) <= 32 ? ` style="color:${panelTemp(F(d.lo))}"` : '';
     cells.push(`<div class="cd${k === 0 ? ' now' : ''}${k > 15 ? ' far' : ''}"><span class="dn">${dn}</span>${sym ? `<span class="wi" title="${sym[1]}" aria-label="${sym[1]}">${sym[0]}</span>` : ''}<b style="color:${panelTemp(F(d.hi))}">${Math.round(d.hi)}°</b><span class="lo"${lo}>${Math.round(d.lo)}°</span>${pc}</div>`);
   });
   while (cells.length % 7) cells.push('<div class="cd off"></div>');
   const wk = [0, 1, 2, 3, 4, 5, 6].map((i) => new Date(2026, 1, 1 + i).toLocaleDateString([], { weekday: 'narrow' }));   // Feb 1 2026 is a Sunday
   el.innerHTML = `<div class="calg">${wk.map((w) => `<div class="wk">${w}</div>`).join('')}${cells.join('')}</div>
-    <div class="calnote">Highs and lows: the average of ${n.m} global model${n.m === 1 ? '' : 's'}${n.e ? ` and ${n.e} ensemble${n.e === 1 ? '' : 's'}` : ''}; the faded days past two weeks lean partly toward normal. Symbols show rain or snow only when it's more than 70% likely; otherwise sun and clouds. Chances (first 10 days) are the share of ensemble runs with at least ${m ? '0.25 mm' : '0.01"'}.</div>`;
+    <div class="calnote">Highs and lows: the average of ${n.m} global model${n.m === 1 ? '' : 's'}${n.e ? ` and ${n.e} ensemble${n.e === 1 ? '' : 's'}` : ''}; the faded days past two weeks lean partly toward normal. Symbols show rain or snow when it's more than 70% likely; otherwise daytime clouds (8 AM–5 PM): sunny to 30%, partly cloudy to 80%, cloudy above. Chances (first 10 days) are the share of ensemble runs with at least ${m ? '0.25 mm' : '0.01"'}.</div>`;
 }
 // load it when the calendar scrolls into view (and again for a new spot)
 new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) loadCal30(); }).observe($('#cal'));
