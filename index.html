@@ -140,7 +140,11 @@ h3{color:#8fa0b5;font-size:13px;margin:20px 16px 8px}
 .graph{margin:0 16px 14px;background:#141a24;border-radius:10px;padding:8px 8px 4px}
 .graph .gt{display:flex;gap:12px;font-size:12px;color:var(--mute);margin:0 4px 4px}
 .graph .gt b{display:inline-block;width:10px;height:3px;border-radius:2px;vertical-align:3px;margin-right:4px}
-.graph svg{display:block;width:100%;height:120px}
+.graph svg{display:block;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.graph .gt{flex-wrap:wrap;align-items:center}
+.graph .gv{margin-left:auto;color:#dbe2ea;font-variant-numeric:tabular-nums}.graph .gv em{font-style:normal;font-weight:700}
+.graph .gy{font-size:10.5px;fill:#8a94a3;text-anchor:end;font-variant-numeric:tabular-nums}
+.graph .gd{font-size:10.5px;font-weight:600;fill:#8a94a3;text-anchor:middle}
 #grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:0 16px}
 #grid div{background:#1a202b;border-radius:10px;padding:8px 10px}
 #grid b{display:block;font-size:16px;margin-top:2px}
@@ -1856,10 +1860,15 @@ function renderForecast(d, m) {
   // week graphs: temperature + dew point, pressure, chance of precipitation
   const end = Math.min(H.time.length, now + 168), xs = H.time.slice(now, end);
   const sl = (k) => H[k].slice(now, end);
-  $('#graphs').innerHTML =
-    graph([[sl('temperature_2m'), '#ff8c1a', 'Temperature'], [sl('dew_point_2m'), '#4ee38a', 'Dew point']], xs, (v) => Math.round(v) + '°') +
-    graph([[sl('pressure_msl').map((v) => m ? v : v * 0.02953), '#c9a7ff', `Pressure (${m ? 'mb' : 'inHg'})`]], xs, (v) => m ? Math.round(v) : v.toFixed(2)) +
-    graph([[sl('precipitation_probability').map((v) => v ?? 0), '#5fb3ff', 'Chance of precipitation']], xs, (v) => Math.round(v) + '%', [0, 100], true);
+  const tF = (v) => m ? v * 1.8 + 32 : v, wc = sl('weather_code'), sn = H.snowfall ? sl('snowfall') : [], tt = sl('temperature_2m');
+  const kindCol = (i) => [56, 57, 66, 67].includes(wc[i]) ? '#ff8fd6' : (sn[i] > 0 || tF(tt[i]) <= 33) ? '#5aa9ff' : '#38b83c';   // like the radar
+  graphData = [
+    { xs, fmt: (v) => Math.round(v) + '°', series: [{ vals: tt, col: '#ff8c1a', name: 'Temperature' }, { vals: sl('dew_point_2m'), col: '#4ee38a', name: 'Dew point' }] },
+    { xs, fmt: (v, r) => m ? Math.round(v) + (r ? ' mb' : '') : v.toFixed(2) + (r ? ' in' : ''), series: [{ vals: sl('pressure_msl').map((v) => m ? v : v * 0.02953), col: '#c9a7ff', name: `Pressure (${m ? 'mb' : 'inHg'})` }] },
+    { xs, fmt: (v) => Math.round(v) + '%', range: [0, 100], bars: true, series: [{ vals: sl('precipitation_probability').map((v) => v ?? 0), col: '#38b83c', colOf: kindCol,
+      key: 'linear-gradient(90deg,#38b83c 33%,#5aa9ff 33% 66%,#ff8fd6 66%)', name: 'Chance of precipitation' }] },
+  ];
+  drawGraphs();
   const tm = (s) => new Date(s).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   const cells = [['Humidity', c.relative_humidity_2m + '%'], ['Dew point', Math.round(c.dew_point_2m) + '°'], ['Pressure', pres(c.pressure_msl, m)],
     ['Gusts', Math.round(c.wind_gusts_10m) + ' ' + wu], ['Visibility', m ? (c.visibility / 1000).toFixed(1) + ' km' : (c.visibility / 1609).toFixed(1) + ' mi'], ['UV index', Math.round(c.uv_index ?? 0)],
@@ -1946,20 +1955,67 @@ function renderOutlook(d, m) {
   read(Math.floor(cur));
   sc.scrollLeft = Math.max(0, xNow - 40);
 }
-function graph(series, xs, fmt, range, bars) {
-  const W = 340, Hh = 120, padL = 34, padB = 16, all = series.flatMap((s) => s[0]).filter((v) => v != null);
-  let [mn, mx] = range || [Math.min(...all), Math.max(...all)]; if (mx - mn < 1e-6) { mx += 1; mn -= 1; }
-  const pad = range ? 0 : (mx - mn) * .1; mn -= pad; mx += pad;
-  const X = (i) => padL + (W - padL - 4) * i / Math.max(1, xs.length - 1), Y = (v) => 6 + (Hh - padB - 6) * (1 - (v - mn) / (mx - mn));
-  let svg = '';
-  [mn + (mx - mn) * .15, (mn + mx) / 2, mx - (mx - mn) * .15].forEach((v) => { svg += `<line x1="${padL}" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" stroke="#2a3140"/><text x="${padL - 4}" y="${Y(v) + 4}" fill="#8a94a3" font-size="10" text-anchor="end">${fmt(v)}</text>`; });
-  xs.forEach((t, i) => { if (t.endsWith('T00:00') && i) svg += `<line x1="${X(i)}" x2="${X(i)}" y1="4" y2="${Hh - padB}" stroke="#2a3140"/><text x="${X(i) + 3}" y="${Hh - 3}" fill="#8a94a3" font-size="10">${new Date(t).toLocaleDateString([], { weekday: 'short' })}</text>`; });
-  series.forEach(([vals, col]) => {
-    if (bars) svg += vals.map((v, i) => `<rect x="${X(i) - .9}" y="${Y(v)}" width="1.8" height="${Math.max(0, Y(mn) - Y(v))}" fill="${col}" opacity=".8"/>`).join('');
-    else svg += `<polyline fill="none" stroke="${col}" stroke-width="2" points="${vals.map((v, i) => `${X(i).toFixed(1)},${Y(v ?? mn).toFixed(1)}`).join(' ')}"/>`;
-  });
-  return `<div class="graph"><div class="gt">${series.map(([, c, n]) => `<span><b style="background:${c}"></b>${n}</span>`).join('')}</div><svg viewBox="0 0 ${W} ${Hh}" preserveAspectRatio="none">${svg}</svg></div>`;
+// ---- week graphs, drawn at the panel's real width (redrawn when it changes) so text and lines stay crisp:
+// smooth lines, round-number gridlines, day names centred on each day, and a cursor that reads every
+// graph at once (hover on a computer, tap or drag on a phone)
+let graphData = null;
+const smoothPath = (P) => { let d = `M${P[0][0].toFixed(1)},${P[0][1].toFixed(1)}`;
+  for (let i = 0; i < P.length - 1; i++) { const p0 = P[Math.max(0, i - 1)], p1 = P[i], p2 = P[i + 1], p3 = P[Math.min(P.length - 1, i + 2)];
+    d += `C${(p1[0] + (p2[0] - p0[0]) / 6).toFixed(1)},${(p1[1] + (p2[1] - p0[1]) / 6).toFixed(1)} ${(p2[0] - (p3[0] - p1[0]) / 6).toFixed(1)},${(p2[1] - (p3[1] - p1[1]) / 6).toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`; }
+  return d; };
+function niceTicks(mn, mx, want = 4) {
+  const raw = (mx - mn) / want, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map((k) => k * mag).find((k) => k >= raw) || 10 * mag;
+  const out = []; for (let v = Math.ceil(mn / step) * step; v <= mx + 1e-9; v += step) out.push(+v.toFixed(6));
+  return out;
 }
+function graph(g, W, k) {
+  const Hh = innerWidth <= 600 ? 118 : 132, padL = 42, padR = 10, top = 8, padB = 20, n = g.xs.length;
+  const all = g.series.flatMap((s) => s.vals).filter((v) => v != null && !isNaN(v));
+  let [mn, mx] = g.range || [Math.min(...all), Math.max(...all)]; if (mx - mn < 1e-6) { mx += 1; mn -= 1; }
+  if (!g.range) { const p = (mx - mn) * .12; mn -= p; mx += p; }
+  const pw = W - padL - padR, X = (i) => padL + pw * i / Math.max(1, n - 1), Y = (v) => top + (Hh - padB - top) * (1 - (v - mn) / (mx - mn));
+  let s = '';
+  let ticks = niceTicks(mn, mx, g.range ? 2 : 4); if (ticks.length < 3 && !g.range) ticks = niceTicks(mn, mx, 7);   // at least a few labelled lines
+  ticks.forEach((v) => { if (v < mn || v > mx) return;
+    s += `<line x1="${padL}" x2="${W - padR}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="#232b38"/><text x="${padL - 6}" y="${(Y(v) + 3.5).toFixed(1)}" class="gy">${g.fmt(v)}</text>`; });
+  // midnights, and each day's name centred on its stretch
+  const mids = []; g.xs.forEach((t, i) => { if (t.endsWith('T00:00') && i) mids.push(i); });
+  mids.forEach((i) => { s += `<line x1="${X(i).toFixed(1)}" x2="${X(i).toFixed(1)}" y1="${top}" y2="${Hh - padB}" stroke="#2c3544"/>`; });
+  [0, ...mids, n - 1].forEach((a, j, arr) => { const b = arr[j + 1]; if (b == null || X(b) - X(a) < 34) return;
+    const t = new Date(g.xs[Math.min(n - 1, a + 12)]); s += `<text x="${((X(a) + X(b)) / 2).toFixed(1)}" y="${Hh - 5}" class="gd">${j ? t.toLocaleDateString([], { weekday: 'short' }) : 'Today'}</text>`; });
+  g.series.forEach((sr, si) => {
+    if (g.bars) { const bw = Math.max(1, pw / n - .6);
+      s += sr.vals.map((v, i) => v > 0 ? `<rect x="${(X(i) - bw / 2).toFixed(1)}" y="${Y(v).toFixed(1)}" width="${bw.toFixed(1)}" height="${(Y(mn) - Y(v)).toFixed(1)}" fill="${sr.colOf ? sr.colOf(i) : sr.col}" opacity=".85"/>` : '').join('');
+      return; }
+    const P = sr.vals.map((v, i) => [X(i), Y(v ?? mn)]), d = smoothPath(P);
+    if (si === 0) s += `<defs><linearGradient id="gf${k}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${sr.col}" stop-opacity=".22"/><stop offset="1" stop-color="${sr.col}" stop-opacity="0"/></linearGradient></defs><path d="${d}L${X(n - 1).toFixed(1)},${Hh - padB}L${padL},${Hh - padB}Z" fill="url(#gf${k})"/>`;
+    s += `<path d="${d}" fill="none" stroke="${sr.col}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>`;
+  });
+  s += `<line class="gc" x1="0" x2="0" y1="${top}" y2="${Hh - padB}" stroke="#fff" stroke-width="1.2" opacity="0"/>`;
+  return `<div class="graph" data-k="${k}"><div class="gt">${g.series.map((sr) => `<span><b style="background:${sr.key || sr.col}"></b>${sr.name}</span>`).join('')}<span class="gv"></span></div>
+    <svg width="${W}" height="${Hh}" viewBox="0 0 ${W} ${Hh}" data-pl="${padL}" data-pw="${pw}" data-n="${n}">${s}</svg></div>`;
+}
+function drawGraphs() {
+  const el = $('#graphs'); if (!el || !graphData || !el.clientWidth) return;
+  const W = Math.max(260, el.clientWidth - 48);
+  el.innerHTML = graphData.map((g, k) => graph(g, W, k)).join('');
+  const read = (e, svg) => {
+    const r = svg.getBoundingClientRect(), pl = +svg.dataset.pl, pw = +svg.dataset.pw, n = +svg.dataset.n;
+    const i = Math.max(0, Math.min(n - 1, Math.round((e.clientX - r.left - pl) / pw * (n - 1))));
+    el.querySelectorAll('.graph').forEach((gEl) => { const g = graphData[+gEl.dataset.k], c = gEl.querySelector('.gc'), x = pl + pw * i / Math.max(1, n - 1);
+      c.setAttribute('x1', x); c.setAttribute('x2', x); c.setAttribute('opacity', '.8');
+      const t = new Date(g.xs[i]);
+      gEl.querySelector('.gv').innerHTML = `${esc(t.toLocaleDateString([], { weekday: 'short' }) + ' ' + t.toLocaleTimeString([], { hour: 'numeric' }))} · ${g.series.map((sr) => `<em style="color:${sr.colOf ? sr.colOf(i) : sr.col}">${g.fmt(sr.vals[i] ?? 0, true)}</em>`).join(' · ')}`; });
+  };
+  const clear = () => el.querySelectorAll('.graph').forEach((gEl) => { gEl.querySelector('.gc').setAttribute('opacity', '0'); gEl.querySelector('.gv').textContent = ''; });
+  el.querySelectorAll('.graph svg').forEach((svg) => {
+    svg.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' || e.buttons) read(e, svg); });
+    svg.addEventListener('pointerdown', (e) => read(e, svg));
+    svg.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') clear(); });
+  });
+}
+addEventListener('resize', () => { clearTimeout(drawGraphs.t); drawGraphs.t = setTimeout(drawGraphs, 150); });
+new ResizeObserver(() => { clearTimeout(drawGraphs.t); drawGraphs.t = setTimeout(drawGraphs, 150); }).observe(document.body);
 async function loadSpotAlerts(lat, lon, id) {
   let list = [];
   try { list = (await getJSON(`https://api.weather.gov/alerts/active?point=${lat.toFixed(4)},${lon.toFixed(4)}`)).features || []; } catch {}
