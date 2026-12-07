@@ -14,7 +14,7 @@
 <title>Squall</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
-:root{--bg:#0b0e14;--panel:rgba(16,20,28,.96);--ink:#fff;--mute:#9aa6b5;--line:#2a3140;--blue:#2f6fed;--rain:#5fb3ff;
+:root{--low:50px;--bg:#0b0e14;--panel:rgba(16,20,28,.96);--ink:#fff;--mute:#9aa6b5;--line:#2a3140;--blue:#2f6fed;--rain:#5fb3ff;
   --st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;overflow:hidden;overscroll-behavior:none}
@@ -100,7 +100,7 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
 .trk .eta{margin-top:8px;padding:6px 8px;border-radius:6px;background:#2a1f10;color:#ffd23f;font-weight:600}
 .rate{display:inline-block;min-width:22px;text-align:center;border-radius:4px;padding:0 4px;color:#111}
 /* sheet */
-#sheet{position:fixed;left:0;right:0;bottom:0;height:calc(50px + var(--sb));background:var(--panel);border-radius:18px 18px 0 0;z-index:600;display:flex;flex-direction:column;transition:height .28s cubic-bezier(.2,.8,.2,1);backdrop-filter:blur(10px)}
+#sheet{position:fixed;left:0;right:0;bottom:0;height:calc(var(--low) + var(--sb));background:var(--panel);border-radius:18px 18px 0 0;z-index:600;display:flex;flex-direction:column;transition:height .28s cubic-bezier(.2,.8,.2,1);backdrop-filter:blur(10px)}
 #sheet.drag{transition:none}
 #handle{padding:5px 0 3px;touch-action:none}
 #handle>i{display:block;width:34px;height:4px;border-radius:2px;background:#556;margin:0 auto 2px}
@@ -155,7 +155,19 @@ input[type=range]{width:140px;accent-color:var(--blue)}
 .foot{color:#8a94a3;font-size:13px;margin:10px 0 0}
 #toast{position:fixed;left:50%;top:calc(var(--st) + 14px);max-width:calc(100vw - 150px)!important;text-align:center;transform:translateX(-50%);background:rgba(16,20,28,.92);padding:8px 14px;border-radius:16px;font-size:14px;z-index:800;display:none;max-width:90vw}
 @media (min-width:601px){#layers{left:auto;right:66px;width:420px;bottom:12px;border-radius:18px;max-height:calc(100dvh - 24px - var(--st));box-shadow:0 10px 40px rgba(0,0,0,.5)}}
-@media (max-width:600px){#dock{right:12px;max-width:none}#ticks{padding:0 10px;gap:6px}#ptime .pt{min-width:12.5ch}.pill{padding:0 10px;font-size:15px;gap:6px}#pf button{padding:0 8px;font-size:13px}#top{gap:6px}}
+@media (max-width:600px){
+  /* phones: everything at the bottom shorter, so more of the map shows */
+  :root{--low:40px}
+  #dock{right:12px;max-width:none;gap:5px;bottom:calc(var(--dockB, 40px) + 6px)}
+  .pill,.btn{height:36px;border-radius:18px}.btn{width:36px}
+  #pf{height:36px;padding:3px;border-radius:18px}#pf button{border-radius:15px}
+  #ticks{padding:0 10px;gap:6px;height:36px;border-radius:18px}#trk,#scrub{height:36px}
+  #dmarks i{top:12px}#dmarks b{top:0;font-size:9px}
+  #handle{padding:3px 0 1px}#handle>i{width:30px;height:3px;margin-bottom:1px}
+  #strip{height:30px;padding:0 6px 0 12px;gap:7px}
+  #temp{font-size:20px;min-width:34px}#place{font-size:13px}#sub{font-size:11.5px}#star{width:30px;height:30px;font-size:16px}
+  #abar{font-size:12px;padding:1px 8px}
+#ptime .pt{min-width:12.5ch}.pill{padding:0 10px;font-size:15px;gap:6px}#pf button{padding:0 8px;font-size:13px}#top{gap:6px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -1768,7 +1780,7 @@ async function loadSpotAlerts(lat, lon, id) {
 
 // ---------- pull-up sheet ----------
 const sheet = $('#sheet'), handle = $('#handle');
-const low = () => 50 + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sb')) || 0) + ($('#abar').style.display === 'block' ? 22 : 0);   // a slim strip: temp, place and conditions on one line
+const low = () => (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--low')) || 50) + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sb')) || 0) + ($('#abar').style.display === 'block' ? 22 : 0);   // a slim strip: temp, place and conditions on one line
 const high = () => Math.round(innerHeight * .78);
 let open = false, y0 = 0, h0 = 0, moved = false;
 const snap = (o) => { open = o; sheet.classList.remove('drag'); sheet.style.height = (o ? high() : low()) + 'px';
