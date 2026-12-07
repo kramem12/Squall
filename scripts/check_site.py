@@ -272,6 +272,8 @@ def run(p, name, opts):
       for (const [k, u] of Object.entries(urls)) { try { const r = await fetch(u, { mode: 'cors' }); out[k] = r.status + ' ' + (r.headers.get('content-type') || '') + ' ' + (await r.blob()).size; } catch (e) { out[k] = 'blocked: ' + e.message; } }
       out.fronts = (window.squall && squall.fronts) ? squall.fronts() : 'n/a';
       out.live = (window.squall && squall.live) ? squall.live() : 'n/a';
+      if (window.squall && squall.calLoad) { try { await squall.calLoad(); } catch (e) { out.calErr = String(e); } }
+      out.cal = (window.squall && squall.cal) ? squall.cal() : 'n/a';
       return out; }""")
 
     # ---- published data
