@@ -252,6 +252,17 @@ def run(p, name, opts):
         "hours=%s days=%s graphs=%s" % (count("#hours .hr"), count("#days .day"), count("#graphs svg"))))
     shot("forecast-sheet")
 
+    # ---- can the page read live-radar pixels (needed to recolour them)? and fronts
+    log["probe"] = js("""async () => { const out = {}; const now = new Date(Date.now() - 15 * 60000), p = (n) => String(n).padStart(2, '0');
+      const ts = `${now.getUTCFullYear()}${p(now.getUTCMonth() + 1)}${p(now.getUTCDate())}${p(now.getUTCHours())}${p(Math.floor(now.getUTCMinutes() / 5) * 5)}`;
+      const urls = { tile: 'https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/nexrad-n0q-900913/6/16/23.png',
+        tile_c: `https://mesonet.agron.iastate.edu/c/tile.py/1.0.0/ridge::USCOMP-N0Q-${ts}/6/16/23.png`,
+        wms: 'https://mesonet.agron.iastate.edu/cgi-bin/wms/nexrad/n0q.cgi?SERVICE=WMS&REQUEST=GetMap&VERSION=1.1.1&LAYERS=nexrad-n0q&STYLES=&SRS=EPSG:3857&BBOX=-10000000,4000000,-9000000,5000000&WIDTH=256&HEIGHT=256&FORMAT=image/png&TRANSPARENT=true',
+        ramp: 'https://mesonet.agron.iastate.edu/docs/nexrad_mosaic/n0q_ramp.png' };
+      for (const [k, u] of Object.entries(urls)) { try { const r = await fetch(u, { mode: 'cors' }); out[k] = r.status + ' ' + (r.headers.get('content-type') || '') + ' ' + (await r.blob()).size; } catch (e) { out[k] = 'blocked: ' + e.message; } }
+      out.fronts = (window.squall && squall.fronts) ? squall.fronts() : 'n/a';
+      return out; }""")
+
     # ---- published data
     m = js("""async () => { try { return await (await fetch('data/manifest.json?x=' + Date.now())).json(); } catch (e) { return null; } }""")
     if m:

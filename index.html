@@ -253,6 +253,7 @@ const metric = () => state.set.units === 'metric';
 
 // ---------- map + base maps (Esri, no key) ----------
 const map = L.map('map', { zoomControl: false, worldCopyJump: true }).setView([state.spot.lat, state.spot.lon], 7);
+let frontSets = [], frontSet = null;      // fronts maps by time, and the one on screen
 const esri = (p, o = {}) => L.tileLayer(`https://server.arcgisonline.com/ArcGIS/rest/services/${p}/MapServer/tile/{z}/{y}/{x}`, { maxZoom: 19, maxNativeZoom: 16, attribution: 'Basemap © Esri', ...o });
 map.createPane('labels').style.zIndex = 420; map.getPane('labels').style.pointerEvents = 'none';
 const BASES = {
@@ -521,6 +522,7 @@ function timeline(m, entries, wideEntries, gen) {
 }
 RV.attach(map);
 window.squall = { map, RV,             // handles for the site check: is any radar on screen right now?
+  fronts: () => frontSets.map((x) => new Date(x.t * 1000).toISOString().slice(5, 16) + (x.ana ? ' A' : ' F') + ' ' + x.items.length),
   onScreen: () => (RV.ok && RV.any()) || [...visible, ...leaving].some((l) => map.hasLayer(l) && layerReady(l) && l.options.opacity > 0) };
 // ---- frame display: preload a few frames ahead, fade the new frame in on top of the old one
 // (which stays fully visible underneath, so the radar never dims or flashes), then hide the old one.
@@ -579,7 +581,7 @@ function showFrame() {
     : `${f.label} · ${clock(f.t)}`;
   const slot = frames === MODEL || frames === NOWF;                 // views that can have estimated frames
   $('#ptime').innerHTML = `<span class="pt">${esc(main)}</span>${slot ? `<span class="est">${f.interp ? 'est.' : ''}</span>` : ''}`;
-  showWapi(); shownNow.push(...showBuilt()); present(shownNow); drawModel();
+  showWapi(); shownNow.push(...showBuilt()); present(shownNow); drawModel(); frontsFollow();
   if (frames === NOWF && f) { const k = f.built ? 'type' : 'nws'; if ($('#model').dataset.k !== k) { $('#model').dataset.k = k; $('#model').innerHTML = radarKey(f.built); } }
   if (needGrid() && (frames === MODEL || (windGrid && windGrid.built && Math.abs(windGrid.t - Date.now() / 1000) > 5400))) gridFollowsSlider();
   const sc = $('#scrub'); if (sc && +sc.value !== frame) sc.value = frame;
@@ -1139,26 +1141,133 @@ function cellPopup(c) {
     <div class="sm" style="margin-top:6px">Ratings are Squall's simple 0–10 estimates from radar data, not NWS products. Track dots are every 15 min.</div></div>`;
 }
 
-// ---------- fronts (WPC national forecast chart) ----------
-const FRONT = { 'Cold': '#2f7bff', 'Warm': '#ff3b3b', 'Stationary': '#c45cff', 'Occluded': '#b05cff', 'Trough': '#d9a03f' };
-const frontType = (f) => Object.keys(FRONT).find((k) => String(f.properties.feat || '').startsWith(k)) || 'Trough';
-const frontLayer = L.geoJSON(null, {
-  style: (f) => { const t = frontType(f); return t === 'Stationary' ? { color: '#ff3b3b', weight: 3, dashArray: '14 14' } :
-    { color: FRONT[t], weight: 3, dashArray: t === 'Trough' ? '6 6' : null }; },
-  onEachFeature: (f, l) => l.bindPopup(esc(f.properties.popupconte || f.properties.feat)),
-});
-const frontBack = L.geoJSON(null, { style: { color: '#2f7bff', weight: 3, dashArray: '14 14', dashOffset: '14' }, interactive: false });
-async function loadFronts() {
-  frontLayer.clearLayers(); frontBack.clearLayers(); legend();
-  if (!state.ov.fronts) { map.removeLayer(frontLayer); map.removeLayer(frontBack); return; }
-  frontBack.addTo(map); frontLayer.addTo(map);
-  try {
-    const d = await getJSON('https://mapservices.weather.noaa.gov/vector/rest/services/outlooks/natl_fcst_wx_chart/MapServer/2/query?where=1%3D1&outFields=feat,popupconte&f=geojson');
-    const feats = d.features.filter((f) => f.geometry);
-    frontLayer.addData(feats);
-    frontBack.addData(feats.filter((f) => frontType(f) === 'Stationary'));
-  } catch { toast('Fronts unavailable right now'); }
+// ---------- fronts: WPC coded surface bulletins (analyses every 3 h, forecasts out to ~2½ days) ----------
+// Drawn like a weather map: smooth curves with triangles (cold), half-circles (warm), both (occluded),
+// alternating red/blue (stationary) and dashed troughs, plus H/L pressure centres. They follow the slider.
+const FRONT = { COLD: '#2f7bff', WARM: '#ff3b3b', OCFNT: '#b05cff', STNRY: '#ff3b3b', TROF: '#d9a03f', DRYLINE: '#c8874a' };
+const frontCv = paneCanvas('frontPane', 392), fctx = frontCv.getContext('2d');
+let frontRefresh = null;
+function parseCoded(text, issued) {
+  const iss = new Date(issued), Y = iss.getUTCFullYear(), M = iss.getUTCMonth(), D = iss.getUTCDate(), sets = [];
+  let set = null, item = null, mode = null;
+  const start = (t) => { set = { t: t / 1000, items: [], centers: [] }; sets.push(set); item = null; mode = null; };
+  for (const raw of text.split('\n')) {
+    const line = raw.trim(); let m;
+    if ((m = line.match(/PROG VALID (\d{4})(\d\d)(\d\d)(\d\d)(\d\d)Z/))) { start(Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5])); continue; }
+    if ((m = line.match(/PROG VALID (\d\d)(\d\d)(\d\d)Z/))) { start(Date.UTC(Y, M + (+m[1] < D - 15 ? 1 : 0), +m[1], +m[2], +m[3])); continue; }
+    if ((m = line.match(/^VALID (\d\d)(\d\d)(\d\d)Z/))) { start(Date.UTC(Y + (+m[1] - 1 < M - 6 ? 1 : 0), m[1] - 1, +m[2], +m[3])); continue; }
+    if (!set || !line) continue;
+    if (line.startsWith('$$')) break;
+    const tk = line.split(/\s+/); let j = 0;
+    if (/^[A-Z]+$/.test(tk[0])) {
+      mode = tk[0]; j = 1; item = null;
+      if (mode !== 'HIGHS' && mode !== 'LOWS') { item = { kind: mode, raw: [] }; set.items.push(item); if (/^(WK|MDT|STG)$/.test(tk[1])) j = 2; }
+    }
+    for (; j < tk.length; j++) if (/^\d+$/.test(tk[j])) { if (item) item.raw.push(tk[j]); else if (mode === 'HIGHS' || mode === 'LOWS') set.centers.push([mode, tk[j]]); }
+  }
+  // coordinates: "4764" = 47N 64W; "36112" = 36N 112W; high-resolution bulletins: "3891124" = 38.9N 112.4W
+  const all = sets.flatMap((s) => s.items.flatMap((i) => i.raw)), hi = all.some((x) => x.length >= 6);
+  const ll = (s) => hi ? [+s.slice(0, 3) / 10, -s.slice(3) / 10] : s.length <= 3 ? [+s[0], -s.slice(1)] : [+s.slice(0, 2), -s.slice(2)];
+  sets.forEach((s) => {
+    s.items = s.items.map((i) => ({ kind: i.kind, pts: i.raw.map(ll) })).filter((i) => i.pts.length >= 2);
+    const c = []; for (let k = 0; k + 1 < s.centers.length; k += 2) if (s.centers[k][0] === s.centers[k + 1][0]) c.push({ hl: s.centers[k][0] === 'HIGHS' ? 'H' : 'L', p: +s.centers[k][1], ll: ll(s.centers[k + 1][1]) });
+    s.centers = c;
+  });
+  return sets.filter((s) => s.items.length || s.centers.length);
 }
+async function loadFronts() {
+  clearInterval(frontRefresh); legend();
+  if (!state.ov.fronts) { frontSets = []; frontSet = null; drawFronts(); return; }
+  const go = async () => {
+    try {
+      const api = 'https://api.weather.gov/products/types/COD/locations/';
+      const list = async (loc) => ((await getJSON(api + loc, { headers: { Accept: 'application/ld+json' } }))['@graph'] || []);
+      const [ana, srp] = await Promise.all([list('SUS'), list('SRP')]);
+      const want = [...ana.slice(0, 6), ...srp.slice(0, 1)], nAna = Math.min(6, ana.length);
+      const docs = await Promise.all(want.map((p) => getJSON(p['@id'] || `https://api.weather.gov/products/${p.id}`).catch(() => null)));
+      const sets = [];
+      docs.forEach((d, i) => { if (d && d.productText) parseCoded(d.productText, d.issuanceTime).forEach((s) => { s.ana = i < nAna; sets.push(s); }); });
+      // one map per time: analyses before forecasts, and the more detailed bulletin when two cover the same time
+      const by = new Map();
+      sets.sort((a, b) => (b.ana - a.ana) || (b.items.reduce((n, i) => n + i.pts.length, 0) - a.items.reduce((n, i) => n + i.pts.length, 0)))
+        .forEach((s) => { if (!by.has(s.t)) by.set(s.t, s); });
+      frontSets = [...by.values()].sort((a, b) => a.t - b.t);
+      frontSet = null; frontsFollow();
+    } catch { toast('Fronts unavailable right now'); }
+  };
+  go(); frontRefresh = setInterval(go, 30 * 60000);
+}
+// the fronts for the slider's time: the nearest map within 6 hours (none beyond the last forecast)
+function frontsFollow() {
+  if (!state.ov.fronts) return;
+  const f = frames && frames[frame], now = Date.now() / 1000;
+  const T = !f ? now : f.time ? f.time : typeof f.t === 'number' ? now + f.t * 60 : now;   // live-radar frames: minutes from now
+  let best = null; frontSets.forEach((s) => { if (Math.abs(s.t - T) <= 6 * 3600 && (!best || Math.abs(s.t - T) < Math.abs(best.t - T))) best = s; });
+  if (best !== frontSet) { frontSet = best; drawFronts(); legend(); }
+}
+function drawFronts() {
+  fitCanvas(frontCv, fctx); fctx.clearRect(0, 0, frontCv.width, frontCv.height);
+  if (!frontSet || !state.ov.fronts) return;
+  const sz = map.getSize(), pad = 200;
+  const smooth = (P) => {       // Catmull-Rom through the bulletin's points, in screen pixels
+    const out = [];
+    for (let i = 0; i < P.length - 1; i++) {
+      const p0 = P[Math.max(0, i - 1)], p1 = P[i], p2 = P[i + 1], p3 = P[Math.min(P.length - 1, i + 2)];
+      const n = Math.max(2, Math.ceil(Math.hypot(p2.x - p1.x, p2.y - p1.y) / 6));
+      for (let k = 0; k < n; k++) { const t = k / n, t2 = t * t, t3 = t2 * t;
+        out.push({ x: .5 * (2 * p1.x + (-p0.x + p2.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 + (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3),
+                   y: .5 * (2 * p1.y + (-p0.y + p2.y) * t + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 + (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3) }); }
+    }
+    out.push(P[P.length - 1]); return out;
+  };
+  const z = map.getZoom(), gap = z >= 7 ? 46 : 36, sym = z >= 7 ? 8 : 6.5;
+  fctx.lineJoin = 'round'; fctx.lineCap = 'round';
+  frontSet.items.forEach((it) => {
+    const P = smooth(it.pts.map((p) => map.latLngToContainerPoint(p)));
+    if (P.every((p) => p.x < -pad || p.y < -pad || p.x > sz.x + pad || p.y > sz.y + pad)) return;
+    const path = () => { fctx.beginPath(); P.forEach((p, i) => i ? fctx.lineTo(p.x, p.y) : fctx.moveTo(p.x, p.y)); };
+    const col = FRONT[it.kind] || FRONT.TROF, trough = it.kind === 'TROF';
+    // dark halo for contrast on any background
+    path(); fctx.setLineDash(trough ? [7, 6] : []); fctx.strokeStyle = 'rgba(0,0,0,.45)'; fctx.lineWidth = trough ? 4 : 5; fctx.stroke();
+    if (it.kind !== 'STNRY') { path(); fctx.strokeStyle = col; fctx.lineWidth = trough ? 2 : 3; fctx.stroke(); }
+    fctx.setLineDash([]);
+    if (trough) return;
+    // walk the curve: a symbol every `gap` px; stationary fronts alternate blue/red segments
+    const seg = []; let acc = 0;
+    for (let i = 1; i < P.length; i++) { const d = Math.hypot(P[i].x - P[i - 1].x, P[i].y - P[i - 1].y); seg.push([acc, d]); acc += d; }
+    const at = (s) => { let i = 0; while (i < seg.length - 1 && seg[i][0] + seg[i][1] < s) i++; const [s0, d] = seg[i], k = d ? (s - s0) / d : 0, a = P[i], b = P[i + 1];
+      return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, tx: (b.x - a.x) / (d || 1), ty: (b.y - a.y) / (d || 1) }; };
+    if (it.kind === 'STNRY') {
+      for (let s = 0, k = 0; s < acc; s += gap / 2, k++) {
+        const a = at(s), b = at(Math.min(acc, s + gap / 2));
+        fctx.beginPath(); fctx.moveTo(a.x, a.y); let i = 0; while (i < seg.length && seg[i][0] < s) i++;
+        for (; i < P.length && (seg[i - 1] ? seg[i - 1][0] : 0) < s + gap / 2; i++) fctx.lineTo(P[i].x, P[i].y);
+        fctx.lineTo(b.x, b.y); fctx.strokeStyle = k % 2 ? FRONT.WARM : FRONT.COLD; fctx.lineWidth = 3; fctx.stroke();
+      }
+    }
+    for (let s = gap / 2, k = 0; s < acc - sym; s += gap, k++) {
+      const p = at(s), nx = p.ty, ny = -p.tx;      // left of the direction the points run: the side the front moves toward
+      const tri = it.kind === 'COLD' || (it.kind === 'OCFNT' && k % 2 === 0) || (it.kind === 'STNRY' && k % 2 === 0);
+      const side = it.kind === 'STNRY' && !tri ? -1 : 1;
+      fctx.beginPath();
+      if (tri) { fctx.moveTo(p.x - p.tx * sym, p.y - p.ty * sym); fctx.lineTo(p.x + nx * sym * 1.25 * side, p.y + ny * sym * 1.25 * side); fctx.lineTo(p.x + p.tx * sym, p.y + p.ty * sym); }
+      else { const a0 = Math.atan2(p.ty, p.tx); fctx.arc(p.x, p.y, sym * .85, a0 + Math.PI, a0 + 2 * Math.PI, side < 0); }
+      fctx.closePath();
+      fctx.fillStyle = it.kind === 'STNRY' ? (tri ? FRONT.COLD : FRONT.WARM) : col; fctx.fill();
+      fctx.strokeStyle = 'rgba(0,0,0,.35)'; fctx.lineWidth = 1; fctx.stroke();
+    }
+  });
+  // pressure centres
+  fctx.textAlign = 'center'; fctx.textBaseline = 'middle';
+  frontSet.centers.forEach((c) => {
+    const p = map.latLngToContainerPoint(c.ll); if (p.x < -30 || p.y < -30 || p.x > sz.x + 30 || p.y > sz.y + 30) return;
+    fctx.font = '800 22px -apple-system,system-ui,sans-serif'; fctx.lineWidth = 4; fctx.strokeStyle = 'rgba(0,0,0,.55)';
+    fctx.strokeText(c.hl, p.x, p.y); fctx.fillStyle = c.hl === 'H' ? '#4d9bff' : '#ff4d4d'; fctx.fillText(c.hl, p.x, p.y);
+    fctx.font = '700 11px -apple-system,system-ui,sans-serif'; fctx.lineWidth = 3; fctx.strokeText(c.p, p.x, p.y + 16); fctx.fillStyle = '#e8edf3'; fctx.fillText(c.p, p.x, p.y + 16);
+  });
+}
+map.on('move zoomend resize', () => { if (frontSet) drawFronts(); });
+map.on('zoomstart', () => fctx.clearRect(0, 0, frontCv.width, frontCv.height));
 
 // ---------- NWS warnings (semi-transparent so overlaps stay visible) ----------
 const ACOL = { 'Tornado Warning': '#ff1a1a', 'Tornado Watch': '#ffff00', 'Severe Thunderstorm Warning': '#ffa500', 'Severe Thunderstorm Watch': '#db7093',
@@ -1245,7 +1354,10 @@ function legend() {
   if (state.ov.qpf) { const d = QPF_DAYS.find(([k]) => k === state.qpfDay)?.[1];
     rows.push(['transparent', legend.own ? `Rain totals: now → ${new Date(legend.at * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric' })}` : `Rain totals: ${d} (NWS)`]); }
   if (state.ov.tracks) Object.values(TRK).forEach(([n, c]) => rows.push([c, n]));
-  if (state.ov.fronts) [['#2f7bff', 'Cold front'], ['#ff3b3b', 'Warm front'], ['#b05cff', 'Occluded front']].forEach((r) => rows.push(r));
+  if (state.ov.fronts) {
+    if (frontSet) [['#2f7bff', 'Cold front'], ['#ff3b3b', 'Warm front'], ['#b05cff', 'Occluded front'], ['#d9a03f', 'Trough']].forEach((r) => rows.push(r));
+    else if (frontSets.length) rows.push(['transparent', `Fronts: forecast only to ${new Date(frontSets[frontSets.length - 1].t * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric' })}`]);
+  }
   if (state.ov.alerts) [...new Set(alertFeats.filter((f) => state.wcat.includes(wcat(f.properties.event))).map((f) => f.properties.event))].slice(0, 5).forEach((e) => rows.push([acol(e), e]));
   el.style.display = rows.length ? 'block' : 'none';
   el.innerHTML = `<div style="font-weight:700;color:#fff">Legend ${el.classList.contains('min') ? '▸' : '▾'}</div>` + rows.map(([c, n]) => `<div><b style="background:${c}"></b>${esc(n)}</div>`).join('');
@@ -1277,7 +1389,7 @@ legendFold();
 const LYRS = [['radar', 'Radar'], ['sat', 'Satellite (clouds)'], ['none', 'None']];
 const OVS = [['tracks', 'Storm tracks', 'Cell paths, threat analysis, arrival times'], ['streams', 'Windstreams', 'Animated wind flow'],
   ['arrows', 'Wind speed arrows', 'Speed and direction across the map'], ['temps', 'Temperatures', 'Current temperature across the map'],
-  ['qpf', 'Rain totals', 'NWS forecast; in the 7-day view, a running total to the slider time'], ['fronts', 'Fronts', 'WPC forecast chart, today'],
+  ['qpf', 'Rain totals', 'NWS forecast; in the 7-day view, a running total to the slider time'], ['fronts', 'Fronts', 'WPC analyses and forecasts (to about 2½ days); follow the slider'],
   ['alerts', 'Watches & warnings', 'NWS, refreshed every 2 min'], ['quakes', 'Earthquakes', 'Magnitude 2.5+, past day']];
 function renderPanel() {
   $('#lyr').innerHTML = LYRS.map(([k, n]) => `<button class="chip${state.layer === k ? ' on' : ''}" data-l="${k}">${n}</button>`).join('');
