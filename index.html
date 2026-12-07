@@ -42,12 +42,12 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
 #trk{flex:1;position:relative;height:44px;min-width:0}
 #scrub{width:100%;height:44px;margin:0;background:transparent;-webkit-appearance:none;appearance:none;touch-action:none;display:block}
 #dmarks{position:absolute;inset:0;pointer-events:none}
-#dmarks i{position:absolute;top:16px;width:1px;height:12px;margin-left:-.5px;background:rgba(10,14,20,.55)}
+#dmarks i{position:absolute;top:14px;width:1px;height:16px;margin-left:-.5px;background:rgba(10,14,20,.5)}
 #dmarks b{position:absolute;top:1px;transform:translateX(-50%);font-size:9.5px;font-weight:600;color:rgba(255,255,255,.55);white-space:nowrap}
-#scrub::-webkit-slider-runnable-track{height:8px;border-radius:4px;background:var(--trk)}
-#scrub::-moz-range-track{height:8px;border-radius:4px;background:var(--trk)}
-#scrub::-webkit-slider-thumb{-webkit-appearance:none;width:5px;height:26px;border-radius:3px;background:#fff;margin-top:-9px;box-shadow:0 0 0 1.5px rgba(10,14,20,.85),0 1px 5px rgba(0,0,0,.6)}
-#scrub::-moz-range-thumb{width:5px;height:26px;border:0;border-radius:3px;background:#fff;box-shadow:0 0 0 1.5px rgba(10,14,20,.85),0 1px 5px rgba(0,0,0,.6)}
+#scrub::-webkit-slider-runnable-track{height:12px;border-radius:6px;background:var(--trk)}
+#scrub::-moz-range-track{height:12px;border-radius:6px;background:var(--trk)}
+#scrub::-webkit-slider-thumb{-webkit-appearance:none;width:5px;height:28px;border-radius:3px;background:#fff;margin-top:-8px;box-shadow:0 0 0 1.5px rgba(10,14,20,.85),0 1px 5px rgba(0,0,0,.6)}
+#scrub::-moz-range-thumb{width:5px;height:28px;border:0;border-radius:3px;background:#fff;box-shadow:0 0 0 1.5px rgba(10,14,20,.85),0 1px 5px rgba(0,0,0,.6)}
 #model{display:none;padding:0 2px}
 /* color key under the timeline: rain, then snow, then ice/mix, with gaps between */
 .rkey{display:flex;gap:12px;align-items:flex-start}
@@ -176,7 +176,7 @@ input[type=range]{width:140px;accent-color:var(--blue)}
   .pill,.btn{height:36px;border-radius:18px}.btn{width:36px}
   #pf{height:36px;padding:3px;border-radius:18px}#pf button{border-radius:15px}
   #ticks{padding:0 10px;gap:6px;height:36px;border-radius:18px}#trk,#scrub{height:36px}
-  #dmarks i{top:12px}#dmarks b{top:0;font-size:9px}
+  #dmarks i{top:10px}#dmarks b{top:-1px;font-size:9px}
   #handle{padding:3px 0 1px}#handle>i{width:30px;height:3px;margin-bottom:1px}
   #strip{height:30px;padding:0 6px 0 12px;gap:7px}
   #temp{font-size:20px;min-width:34px}#place{font-size:13px}#sub{font-size:11.5px}#star{width:30px;height:30px;font-size:16px}
@@ -417,7 +417,17 @@ function ptsTile(url) {
     if (ptsCache.size > 12) ptsCache.delete(ptsCache.keys().next().value); }
   return ptsCache.get(url);
 }
-const palRGB = (r, code) => { const o = (r * 256 + Math.max(0, Math.min(255, code))) * 4; return RV.pal[o + 3] ? `rgb(${RV.pal[o]},${RV.pal[o + 1]},${RV.pal[o + 2]})` : null; };
+const palRGB = (r, code) => { const o = (r * 256 + Math.max(0, Math.min(255, code))) * 4; return RV.pal[o + 3] ? deepen(RV.pal[o], RV.pal[o + 1], RV.pal[o + 2]) : null; };
+// the radar's colour with its lightness capped at 45% (same hue): pale greens, blues and pinks for light
+// precipitation would vanish on the white slider; the darker shades for heavier precipitation are unchanged
+function deepen(r, g, b) {
+  r /= 255; g /= 255; b /= 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+  if (l <= .45) return `rgb(${Math.round(r * 255)},${Math.round(g * 255)},${Math.round(b * 255)})`;
+  const sat = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+  const h = d === 0 ? 0 : mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return `hsl(${Math.round(h * 60)},${Math.round(sat * 100)}%,45%)`;
+}
 const ptColour = (v) => v ? palRGB(Math.floor((v - 1) / 85), 2 * ((v - 1) % 85 + 20)) : null;   // v: 1 + type*85 + (dBZ-10)
 async function spotSeries(m, P, gen) {          // [{t, v}] for the chosen spot, or null outside the maps
   if (!P || !m.bounds || !m.size) return null;
