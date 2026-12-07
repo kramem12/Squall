@@ -149,7 +149,8 @@ h3{color:#8fa0b5;font-size:13px;margin:20px 16px 8px}
 #cal{padding:0 12px 10px}
 .calg{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
 .calg .wk{text-align:center;font-size:11px;font-weight:700;color:var(--mute);padding-bottom:2px}
-.calg .cd{background:#1a202b;border-radius:8px;padding:4px 2px 5px;display:flex;flex-direction:column;align-items:center;min-height:62px;line-height:1.15}
+.calg .cd{position:relative;background:#1a202b;border-radius:8px;padding:4px 2px 5px;display:flex;flex-direction:column;align-items:center;min-height:62px;line-height:1.15}
+.calg .wi{position:absolute;top:3px;right:3px;font-size:11.5px;line-height:1}
 .calg .cd.off{background:transparent}
 .calg .cd.now{box-shadow:inset 0 0 0 1.5px #fff}
 .calg .cd.far{opacity:.72}
@@ -2067,6 +2068,31 @@ async function calFetch(url) {                  // daily arrays by date: { dates
   const pick = (v) => Object.keys(D).filter((k) => k === v || k.startsWith(v + '_')).filter((k) => !/_(spread|p\d+)$/.test(k)).map((k) => D[k]).filter((a) => Array.isArray(a) && a.some((x) => x != null));
   return { dates: D.time, hi: pick('temperature_2m_max'), lo: pick('temperature_2m_min'), pr: pick('precipitation_sum') };
 }
+async function calFetchVar(url, v) {             // { dates, arrs: [[...]] } for one daily variable (all members)
+  const d = await getJSON(url), D = d.daily; if (!D || !D.time) throw new Error('no daily data');
+  const arrs = Object.keys(D).filter((k) => k === v || k.startsWith(v + '_')).filter((k) => !/_(spread|p\d+)$/.test(k)).map((k) => D[k]).filter((a) => Array.isArray(a) && a.some((x) => x != null));
+  if (!arrs.length) throw new Error('no ' + v); return { dates: D.time, arrs };
+}
+function clearSkyMJ(lat, date) {                 // clear-sky sunshine for a day, MJ/m2 (FAO-56)
+  const [Y, M, Dd] = date.split('-').map(Number), J = Math.round((Date.UTC(Y, M - 1, Dd) - Date.UTC(Y, 0, 0)) / 864e5);
+  const phi = lat * Math.PI / 180, dr = 1 + 0.033 * Math.cos(2 * Math.PI * J / 365), dec = 0.409 * Math.sin(2 * Math.PI * J / 365 - 1.39);
+  const ws = Math.acos(Math.max(-1, Math.min(1, -Math.tan(phi) * Math.tan(dec))));
+  return 0.75 * 24 * 60 / Math.PI * 0.082 * dr * (ws * Math.sin(phi) * Math.sin(dec) + Math.cos(phi) * Math.cos(dec) * Math.sin(ws));
+}
+async function calClouds(loc, lat) {             // [{ dates, cc: [percent per date], w }]
+  const out = [], opt = (p) => p.catch(() => null);
+  const asCC = (r) => r && { dates: r.dates, cc: r.dates.map((t, i) => calMean(r.arrs, i)) };
+  const fromSun = (r) => r && { dates: r.dates, cc: r.dates.map((t, i) => { const rs = calMean(r.arrs, i), rso = clearSkyMJ(lat, t);
+    return rs == null || !(rso > 0.5) ? null : Math.max(0, Math.min(1, (0.95 - rs / rso) / 0.7)) * 100; }) };
+  const ens = (base) => opt(calFetchVar(`${base}&daily=cloud_cover_mean`, 'cloud_cover_mean').then(asCC)
+    .catch(() => calFetchVar(`${base}&daily=shortwave_radiation_sum`, 'shortwave_radiation_sum').then(fromSun)));
+  const [a, b, c] = await Promise.all([
+    opt(calFetchVar(`https://api.open-meteo.com/v1/forecast?${loc}&daily=cloud_cover_mean&forecast_days=16`, 'cloud_cover_mean').then(asCC)),
+    ens(`https://ensemble-api.open-meteo.com/v1/ensemble?${loc}&models=gfs05&forecast_days=35`),
+    ens(`https://seasonal-api.open-meteo.com/v1/seasonal?${loc}&forecast_days=35`)]);
+  if (a) out.push({ ...a, w: 2 }); if (b) out.push({ ...b, w: 1 }); if (c) out.push({ ...c, w: 1 });
+  return out;
+}
 const calMean = (arrs, i) => { let s = 0, n = 0; arrs.forEach((a) => { const v = a[i]; if (v != null && !isNaN(v)) { s += v; n++; } }); return n ? s / n : null; };
 async function loadCal30(force) {
   const el = $('#cal'); if (!el) return;
@@ -2074,7 +2100,7 @@ async function loadCal30(force) {
   if (!force && (key === calKey || calBusy)) return;
   calKey = key;
   const cached = store.get('cal30', null);
-  if (cached && cached.key === key && cached.n && cached.n.m != null && Date.now() - cached.at < 3 * 3600e3) { renderCal30(cached.days, cached.n, m); return; }
+  if (cached && cached.key === key && cached.v === 2 && Date.now() - cached.at < 3 * 3600e3) { renderCal30(cached.days, cached.n, m); return; }
   calBusy = true; el.innerHTML = '<div class="calnote">Gathering forecasts…</div>';
   const loc = `latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}&timezone=auto&temperature_unit=${m ? 'celsius' : 'fahrenheit'}&precipitation_unit=${m ? 'mm' : 'inch'}`;
   const dv = 'daily=temperature_2m_max,temperature_2m_min,precipitation_sum';
@@ -2084,9 +2110,9 @@ async function loadCal30(force) {
     const base = api === 'seasonal' ? `https://seasonal-api.open-meteo.com/v1/seasonal?${loc}&${dv}` : `https://ensemble-api.open-meteo.com/v1/ensemble?${loc}&${dv}&models=${md}`;
     try { return await calFetch(`${base}&forecast_days=${n}`); } catch { return await calFetch(`${base}&forecast_days=${Math.min(n, 15)}`); } })())));
   const now = new Date(), y = now.getFullYear(), iso = (dt) => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
-  const norm = opt(calFetch(`https://archive-api.open-meteo.com/v1/archive?${loc.replace('&timezone=auto', '&timezone=auto')}&daily=temperature_2m_max,temperature_2m_min&start_date=${y - 10}-01-01&end_date=${y - 1}-12-31`));
-  const [D, E, N] = await Promise.all([det, ens, norm]); calBusy = false;
-  calStatus = { models: CAL_DET.filter((x, i) => D[i]), ensembles: CAL_ENS.filter((x, i) => E[i]).map((x) => x[1] || x[0]), normals: !!N, members: E.map((e) => e ? e.hi.length : 0) };
+  const norm = opt(calFetch(`https://archive-api.open-meteo.com/v1/archive?${loc}&daily=temperature_2m_max,temperature_2m_min&start_date=${y - 10}-01-01&end_date=${y - 1}-12-31`));
+  const [D, E, N, C] = await Promise.all([det, ens, norm, calClouds(loc, lat).catch(() => [])]); calBusy = false;
+  calStatus = { models: CAL_DET.filter((x, i) => D[i]), ensembles: CAL_ENS.filter((x, i) => E[i]).map((x) => x[1] || x[0]), normals: !!N, members: E.map((e) => e ? e.hi.length : 0), clouds: C.length };
   if (key !== calKey) return;
   const days = [], today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   for (let k = 0; k < 30; k++) { const dt = new Date(today); dt.setDate(today.getDate() + k); days.push({ date: iso(dt) }); }
@@ -2124,27 +2150,35 @@ async function loadCal30(force) {
     if (nm && k > 9) { const s = k <= 15 ? 1 - (k - 9) / 6 * 0.2 : 0.8 - (k - 15) / 14 * 0.25;   // 1 -> 0.8 by day 16, 0.55 by day 30
       hi = s * hi + (1 - s) * nm[0]; lo = s * lo + (1 - s) * nm[1]; }
     dd.hi = hi; dd.lo = Math.min(lo, hi); dd.pc = mem ? Math.round(wet / mem * 100) : null;
+    let cs = 0, cw = 0; C.forEach((c) => { const i = c.dates.indexOf(dd.date); if (i >= 0 && c.cc[i] != null) { cs += c.w * c.cc[i]; cw += c.w; } });
+    dd.cc = cw ? cs / cw : null;
   });
-  store.set('cal30', { key, at: Date.now(), days, n: sources });
+  store.set('cal30', { v: 2, key, at: Date.now(), days, n: sources });
   renderCal30(days, sources, m);
 }
 function renderCal30(days, n, m) {
   const el = $('#cal'); if (!el) return;
   if (!days.some((d) => d.hi != null)) { el.innerHTML = '<div class="calnote">The 30-day outlook is unavailable right now.</div>'; return; }
   const first = new Date(days[0].date + 'T12:00'), lead = first.getDay(), F = (v) => m ? v * 1.8 + 32 : v;
+  const md = (t) => new Date(t + 'T12:00').toLocaleDateString([], { month: 'short', day: 'numeric' }), h3 = el.previousElementSibling;
+  if (h3) h3.textContent = `30-day outlook · ${md(days[0].date)} – ${md(days[days.length - 1].date)}`;
   const cells = [];
   for (let i = 0; i < lead; i++) cells.push('<div class="cd off"></div>');
   days.forEach((d, k) => {
-    const dt = new Date(d.date + 'T12:00'), dn = dt.getDate() === 1 || k === 0 ? dt.toLocaleDateString([], { month: 'short', day: 'numeric' }) : dt.getDate();
+    // just the day number (room for the symbol); the 1st of a month shows the month (and the number on wider screens)
+    const dt = new Date(d.date + 'T12:00'), dn = dt.getDate() === 1 ? dt.toLocaleDateString([], innerWidth > 600 ? { month: 'short', day: 'numeric' } : { month: 'short' }) : dt.getDate();
     if (d.hi == null) { cells.push(`<div class="cd"><span class="dn">${dn}</span><span class="lo">—</span></div>`); return; }
-    const snow = F(d.hi) <= 34, pc = d.pc != null && d.pc >= 10 ? `<span class="pc">${pChance(d.pc, snow ? 1 : 0)}</span>` : '<span class="pc"></span>';
+    const snow = F(d.hi) <= 34, pc = k < 10 && d.pc != null && d.pc >= 10 ? `<span class="pc">${pChance(d.pc, snow ? 1 : 0)}</span>` : '<span class="pc"></span>';
+    // the day's symbol: rain or snow only when it's over 80% likely; otherwise sun and clouds from cloud cover
+    const sym = d.pc != null && d.pc > 80 ? (snow ? ['🌨️', 'Snow'] : ['🌧️', 'Rain']) : d.cc == null ? null
+      : d.cc <= 30 ? ['☀️', 'Sunny'] : d.cc <= 70 ? ['⛅', 'Partly cloudy'] : ['☁️', 'Cloudy'];
     const lo = F(d.lo) <= 32 ? ` style="color:${panelTemp(F(d.lo))}"` : '';
-    cells.push(`<div class="cd${k === 0 ? ' now' : ''}${k > 15 ? ' far' : ''}"><span class="dn">${dn}</span><b style="color:${panelTemp(F(d.hi))}">${Math.round(d.hi)}°</b><span class="lo"${lo}>${Math.round(d.lo)}°</span>${pc}</div>`);
+    cells.push(`<div class="cd${k === 0 ? ' now' : ''}${k > 15 ? ' far' : ''}"><span class="dn">${dn}</span>${sym ? `<span class="wi" title="${sym[1]}" aria-label="${sym[1]}">${sym[0]}</span>` : ''}<b style="color:${panelTemp(F(d.hi))}">${Math.round(d.hi)}°</b><span class="lo"${lo}>${Math.round(d.lo)}°</span>${pc}</div>`);
   });
   while (cells.length % 7) cells.push('<div class="cd off"></div>');
   const wk = [0, 1, 2, 3, 4, 5, 6].map((i) => new Date(2026, 1, 1 + i).toLocaleDateString([], { weekday: 'narrow' }));   // Feb 1 2026 is a Sunday
   el.innerHTML = `<div class="calg">${wk.map((w) => `<div class="wk">${w}</div>`).join('')}${cells.join('')}</div>
-    <div class="calnote">Highs and lows: the average of ${n.m} global model${n.m === 1 ? '' : 's'}${n.e ? ` and ${n.e} ensemble${n.e === 1 ? '' : 's'}` : ''}; the faded days past two weeks lean partly toward normal. Rain or snow chance: the share of ensemble runs with at least ${m ? '0.25 mm' : '0.01"'}.</div>`;
+    <div class="calnote">Highs and lows: the average of ${n.m} global model${n.m === 1 ? '' : 's'}${n.e ? ` and ${n.e} ensemble${n.e === 1 ? '' : 's'}` : ''}; the faded days past two weeks lean partly toward normal. Symbols show rain or snow only when it's more than 80% likely; otherwise sun and clouds. Chances (first 10 days) are the share of ensemble runs with at least ${m ? '0.25 mm' : '0.01"'}.</div>`;
 }
 // load it when the calendar scrolls into view (and again for a new spot)
 new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) loadCal30(); }).observe($('#cal'));
