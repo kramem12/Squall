@@ -572,6 +572,39 @@ def carry_over(outdir, frames, wide, hrrr_end):
 
 
 # ---------------------------------------------------------------- in-between frames
+PT_STEP, PT_TILE = 4, 32
+NOW_PTS = {}
+
+
+def save_points(outdir, folder, series):
+    """Precipitation at points every PT_STEP grid pixels (about 11 km) through time, so the app can colour
+    the time slider for the chosen spot without downloading whole maps. Tiles of PT_TILE x PT_TILE points;
+    each tile is a greyscale PNG with one row per time and one column per point (row by row within the
+    tile). Value 0 = nothing (under 10 dBZ), else 1 + type*85 + (dBZ - 10), type 0 rain, 1 snow, 2 ice/mix.
+    Each point holds the strongest echo within its 4x4-pixel block (at or near the spot)."""
+    os.makedirs(os.path.join(outdir, folder), exist_ok=True)
+    H, W = DETAIL["H"] // PT_STEP * PT_STEP, DETAIL["W"] // PT_STEP * PT_STEP
+    ny, nx = H // PT_STEP, W // PT_STEP
+    cube = np.zeros((len(series), ny, nx), np.uint8)
+    blocks = lambda a: a[:H, :W].reshape(ny, PT_STEP, nx, PT_STEP).transpose(0, 2, 1, 3).reshape(ny, nx, -1)
+    for k, (t, q, pt) in enumerate(series):
+        qb, pb = blocks(q), blocks(np.asarray(pt))
+        i = qb.argmax(-1)[..., None]
+        qm = np.take_along_axis(qb, i, -1)[..., 0].astype(np.int16)
+        tm = np.clip(np.take_along_axis(pb, i, -1)[..., 0].astype(np.int16), 0, 2)
+        dbz = np.rint(qm / 2.0 - 10).astype(np.int16)
+        cube[k] = np.where(qm >= 40, 1 + tm * 85 + np.clip(dbz - 10, 0, 84), 0).astype(np.uint8)
+    for ty in range(0, ny, PT_TILE):
+        for tx in range(0, nx, PT_TILE):
+            tile = np.zeros((len(series), PT_TILE, PT_TILE), np.uint8)
+            b = cube[:, ty:ty + PT_TILE, tx:tx + PT_TILE]
+            tile[:, :b.shape[1], :b.shape[2]] = b
+            Image.fromarray(tile.reshape(len(series), PT_TILE * PT_TILE), "L").save(
+                os.path.join(outdir, folder, f"{ty // PT_TILE}_{tx // PT_TILE}.png"), optimize=True)
+    log("spot series", folder, len(series), "times")
+    return {"folder": folder, "step": PT_STEP, "tile": PT_TILE, "nx": nx, "ny": ny, "times": [t for t, _, _ in series]}
+
+
 def build_tweens(outdir, frames):
     """In-between moments: every 15 minutes up to 48 h, hourly after that. Only the motion between
     each pair of real frames is stored (save_flow); the app draws the in-between frames itself.
@@ -681,6 +714,10 @@ def nowcast_from(outdir, run):
         save_vals(dbz, pt, os.path.join(outdir, name))
         out.append({"t": t, "file": name})
         q[t] = (np.where(np.isfinite(dbz), np.clip(np.rint((dbz + 10) * 2), 1, 255), 0).astype(np.uint8), pt)
+    try:
+        NOW_PTS.clear(); NOW_PTS.update(save_points(outdir, "npts", [(t, q[t][0], q[t][1]) for t in ts]))
+    except Exception as e:
+        log("nowcast spot series:", e)
     real = {f["t"]: f for f in out}
     for a, b in zip(ts, ts[1:]):
         n = int(round((b - a) / 300)) - 1                       # a moment every 5 minutes, drawn by the app
@@ -823,6 +860,8 @@ def nowcast_only(outdir):
     manifest["nowGenerated"] = int(NOW.timestamp())
     manifest["nowFmt"] = FMT
     stamp_hashes(frames, outdir)
+    if NOW_PTS:
+        manifest["nowPts"] = dict(NOW_PTS)
     with open(path, "w") as f:
         json.dump(manifest, f, separators=(",", ":"))
 
@@ -874,6 +913,12 @@ def main():
         wx = []
         errors.append(f"grids: {e}")
         log("grids failed:", e)
+    pts = None
+    try:
+        pts = save_points(outdir, "pts", [(t, SHARP[t][0], SHARP[t][1]) for t in sorted(SHARP)]) if SHARP else None
+    except Exception as e:
+        errors.append(f"spot series: {e}")
+        log("spot series failed:", e)
     for group in (frames, wide, now_frames):
         try:
             stamp_hashes(group, outdir)
@@ -883,7 +928,7 @@ def main():
                 "wideBounds": WIDE["bounds"], "wideSize": [WIDE["W"], WIDE["H"]],
                 "runs": runs, "errors": errors, "frames": frames, "wide": wide,
                 "grid": {k: REG[k] for k in ("west", "south", "dx", "nx", "ny")}, "wx": wx, "now": now_frames,
-                "fmt": FMT, "nowFmt": FMT, "accSnow": True}
+                "fmt": FMT, "nowFmt": FMT, "accSnow": True, "pts": pts, "nowPts": dict(NOW_PTS) or None}
     with open(os.path.join(outdir, "manifest.json"), "w") as f:
         json.dump(manifest, f, separators=(",", ":"))
     log("wrote", len(frames), "frames;", "errors:", errors or "none")

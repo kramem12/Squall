@@ -29,6 +29,10 @@ WX_FILES = [x for w in manifest.get("wx", []) for x in (w["wind"], w["acc"])]
 files = [x for e in manifest.get("frames", []) + manifest.get("wide", []) for x in entry_files(e, fmt)]
 files += [x for e in manifest.get("now", []) for x in entry_files(e, manifest.get("nowFmt", fmt))]   # fallback if the hourly 6-hour update fails
 files += WX_FILES
+for key in ("pts", "nowPts"):                         # spot time series tiles (colour the time slider)
+    P = manifest.get(key)
+    if P:
+        files += [f"{P['folder']}/{ty}_{tx}.png" for ty in range(-(-P["ny"] // P["tile"])) for tx in range(-(-P["nx"] // P["tile"]))]
 if len(files) < 10:
     sys.exit("published site has too few maps to reuse")
 
@@ -36,6 +40,7 @@ if len(files) < 10:
 def get(name):
     resp = s.get(f"{site}/data/{name}", timeout=60)
     resp.raise_for_status()
+    os.makedirs(os.path.dirname(os.path.join(out, name)), exist_ok=True)
     with open(os.path.join(out, name), "wb") as f:
         f.write(resp.content)
 

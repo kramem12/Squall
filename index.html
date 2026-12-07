@@ -44,9 +44,9 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
 #dmarks{position:absolute;inset:0;pointer-events:none}
 #dmarks i{position:absolute;top:16px;width:1px;height:12px;margin-left:-.5px;background:rgba(10,14,20,.55)}
 #dmarks b{position:absolute;top:1px;transform:translateX(-50%);font-size:9.5px;font-weight:600;color:rgba(255,255,255,.55);white-space:nowrap}
-#scrub::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:var(--trk)}
-#scrub::-moz-range-track{height:6px;border-radius:3px;background:var(--trk)}
-#scrub::-webkit-slider-thumb{-webkit-appearance:none;width:5px;height:26px;border-radius:3px;background:#fff;margin-top:-10px;box-shadow:0 0 0 1.5px rgba(10,14,20,.85),0 1px 5px rgba(0,0,0,.6)}
+#scrub::-webkit-slider-runnable-track{height:8px;border-radius:4px;background:var(--trk)}
+#scrub::-moz-range-track{height:8px;border-radius:4px;background:var(--trk)}
+#scrub::-webkit-slider-thumb{-webkit-appearance:none;width:5px;height:26px;border-radius:3px;background:#fff;margin-top:-9px;box-shadow:0 0 0 1.5px rgba(10,14,20,.85),0 1px 5px rgba(0,0,0,.6)}
 #scrub::-moz-range-thumb{width:5px;height:26px;border:0;border-radius:3px;background:#fff;box-shadow:0 0 0 1.5px rgba(10,14,20,.85),0 1px 5px rgba(0,0,0,.6)}
 #model{display:none;padding:0 2px}
 /* color key under the timeline: rain, then snow, then ice/mix, with gaps between */
@@ -119,6 +119,17 @@ h3{color:#8fa0b5;font-size:13px;margin:20px 16px 8px}
 #favs{display:flex;gap:8px;overflow-x:auto;padding:0 16px;scrollbar-width:none}
 #favs button{flex:none;padding:8px 12px;border-radius:16px;background:#1f2633;font-size:14px}
 #hours{display:flex;overflow-x:auto;padding:0 10px;gap:2px;scrollbar-width:none}
+.okey{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11.5px;color:var(--mute);margin:-2px 16px 6px}
+.okey b{display:inline-block;width:12px;height:4px;border-radius:2px;vertical-align:2px;margin-right:4px}
+.oread{margin:0 16px 4px;font-size:12.5px;color:#dbe2ea;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:17px}
+.oscroll{overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;margin:0 0 4px}
+.oscroll::-webkit-scrollbar{display:none}
+.oscroll svg{display:block;user-select:none;-webkit-user-select:none}
+.oscroll text{text-anchor:middle;font-family:inherit}
+.oscroll .od{font-size:12px;font-weight:700;fill:#dbe2ea}.oscroll .oi{font-size:19px}.oscroll .op{font-size:11px;font-weight:700}
+.oscroll .oh{font-size:11.5px;font-weight:700;fill:#fff}.oscroll .olo{font-size:11px;font-weight:600;fill:#aeb8c6}
+.oscroll .ow{font-size:9.5px;font-weight:600}.oscroll .ol{font-size:8.5px;fill:#6b7686;text-anchor:start}
+.oscroll .og{stroke:#252d3a;stroke-dasharray:2 3}
 #hours::-webkit-scrollbar,#favs::-webkit-scrollbar{display:none}
 .hr{flex:none;width:56px;text-align:center;display:grid;gap:3px}
 .sm{color:var(--mute);font-size:13px}.rn{color:var(--rain);font-size:13px}.ic{font-size:21px}
@@ -212,7 +223,7 @@ input[type=range]{width:140px;accent-color:var(--blue)}
   </div>
   <div id="body">
     <div id="favwrap"></div>
-    <h3>Next 24 hours</h3><div id="hours"></div>
+    <h3>Next 10 days</h3><div id="outlook"></div>
     <h3>10 days</h3><div id="days"></div>
     <h3>Graphs · next 7 days</h3><div id="graphs"></div>
     <h3>Details</h3><div id="grid"></div>
@@ -398,6 +409,67 @@ const LiveTiles = L.TileLayer.extend({
 });
 const liveTile = (name, attribution) => new LiveTiles(`${IEM}${name}/{z}/{x}/{y}.png?_={stamp}`, { pane: 'wx', className: 'fade', opacity: 0, maxZoom: 19, stamp: () => stamp, attribution })
   .on('loading', function () { this._ok = false; }).on('load', function () { this._ok = true; });
+// ---- the time slider shows when precipitation reaches the chosen spot, in the radar's own colours:
+// a white track with each moment's rain/snow/ice colour over its stretch (strongest echo at or near the spot)
+const ptsCache = new Map();
+function ptsTile(url) {
+  if (!ptsCache.has(url)) { ptsCache.set(url, pngPixels(url).catch(() => { ptsCache.delete(url); return null; }));
+    if (ptsCache.size > 12) ptsCache.delete(ptsCache.keys().next().value); }
+  return ptsCache.get(url);
+}
+const palRGB = (r, code) => { const o = (r * 256 + Math.max(0, Math.min(255, code))) * 4; return RV.pal[o + 3] ? `rgb(${RV.pal[o]},${RV.pal[o + 1]},${RV.pal[o + 2]})` : null; };
+const ptColour = (v) => v ? palRGB(Math.floor((v - 1) / 85), 2 * ((v - 1) % 85 + 20)) : null;   // v: 1 + type*85 + (dBZ-10)
+async function spotSeries(m, P, gen) {          // [{t, v}] for the chosen spot, or null outside the maps
+  if (!P || !m.bounds || !m.size) return null;
+  const b = L.latLngBounds(m.bounds), nw = map.project(b.getNorthWest(), 0), se = map.project(b.getSouthEast(), 0), sp = map.project([state.spot.lat, state.spot.lon], 0);
+  const c = Math.floor((sp.x - nw.x) / (se.x - nw.x) * m.size[0] / P.step), r = Math.floor((sp.y - nw.y) / (se.y - nw.y) * m.size[1] / P.step);
+  if (c < 0 || r < 0 || c >= P.nx || r >= P.ny) return null;
+  const d = await ptsTile(`data/${P.folder}/${Math.floor(r / P.tile)}_${Math.floor(c / P.tile)}.png?v=${gen}`); if (!d) return null;
+  const idx = (r % P.tile) * P.tile + (c % P.tile), W = P.tile * P.tile;
+  return P.times.map((t, k) => ({ t, v: d[(k * W + idx) * 4] }));
+}
+function valueAt(S, t) {                        // the nearer of the two real times around t (within 3 h)
+  let lo = 0, hi = S.length - 1; if (!S.length || t < S[0].t - 10800 || t > S[hi].t + 10800) return 0;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (S[mid].t <= t) lo = mid; else hi = mid; }
+  return Math.abs(S[lo].t - t) <= Math.abs(S[hi].t - t) ? S[lo].v : S[hi].v;
+}
+function liveTypeAt(lat, lon) {                 // rain 0 / snow 1 / ice 2 for the live radar at a spot
+  const T = LIVE.type; if (!T) return 0;
+  const a = map.project(T.nw, 0), b = map.project(T.se, 0), p = map.project([lat, lon], 0);
+  const x = Math.floor((p.x - a.x) / (b.x - a.x) * T.w), y = Math.floor((p.y - a.y) / (b.y - a.y) * T.h);
+  if (x < 0 || y < 0 || x >= T.w || y >= T.h) return 0;
+  const o = (y * T.w + x) * 4; return T.d[o + 1] > T.d[o] && T.d[o + 1] >= T.d[o + 2] ? 1 : T.d[o + 2] > T.d[o] ? 2 : 0;
+}
+async function trackColours() {
+  const fr = frames; if (!$('#scrub') || (fr !== MODEL && fr !== NOWF)) return;
+  const m = await loadBuilt(), cols = new Array(fr.length).fill(null);
+  try {
+    if (m && fr === MODEL) { const S = await spotSeries(m, m.pts, m.generated); if (S) fr.forEach((f, i) => { cols[i] = ptColour(valueAt(S, f.time)); }); }
+    if (fr === NOWF) {
+      const S = m && await spotSeries(m, m.nowPts, m.nowGenerated || m.generated);
+      if (S) fr.forEach((f, i) => { if (f.built) cols[i] = ptColour(valueAt(S, f.time)); });
+      await LIVE.ready;
+      if (LIVE.lut) {                           // the past hour: the live radar itself, within ~5 km of the spot
+        const { lat, lon } = state.spot, w = map.project([lat, lon], 7), tx = Math.floor(w.x / 256), ty = Math.floor(w.y / 256);
+        const ix = Math.floor(w.x) - tx * 256, iy = Math.floor(w.y) - ty * 256, r = liveTypeAt(lat, lon);
+        await Promise.all(fr.map(async (f, i) => { if (!f.live) return;
+          try { const codes = await liveParent(f.layer, tx, ty, 7); let best = 0;
+            for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) { const X = ix + dx, Y = iy + dy; if (X >= 0 && Y >= 0 && X < 256 && Y < 256) best = Math.max(best, codes[Y * 256 + X]); }
+            if (best >= 40) cols[i] = palRGB(r, best); } catch { } }));
+      }
+    }
+  } catch { }
+  if (fr !== frames || !$('#scrub')) return;
+  const n = Math.max(1, fr.length - 1), stops = ['#fff 0%']; let i = 0;
+  while (i < fr.length) {
+    if (!cols[i]) { i++; continue; }
+    let j = i; while (j + 1 < fr.length && cols[j + 1] === cols[i]) j++;
+    const a = Math.max(0, (i - .5) / n * 100).toFixed(2), b = Math.min(100, (j + .5) / n * 100).toFixed(2);
+    stops.push(`#fff ${a}%`, `${cols[i]} ${a}%`, `${cols[i]} ${b}%`, `#fff ${b}%`); i = j + 1;
+  }
+  stops.push('#fff 100%');
+  $('#scrub').style.setProperty('--trk', `linear-gradient(90deg,${stops.join(',')})`);
+}
 const PAST = [50, 45, 40, 35, 30, 25, 20, 15, 10, 5, 0].map((m) => ({ label: m ? `−${m} min` : 'Now', t: -m, live: true, layer: liveTile(`nexrad-n0q-900913${m ? '-m' + String(m).padStart(2, '0') + 'm' : ''}`, 'Radar: NOAA NEXRAD via IEM') }));
 // HRRR future radar every 15 minutes out to 6 hours
 const FUTURE = Array.from({ length: 25 }, (_, i) => i * 15).map((m) => m === 0 ? PAST[PAST.length - 1] :
@@ -750,13 +822,14 @@ function setLayer() {
   if (frame >= frames.length) frame = week ? 0 : NOW_I;
   if (frames.length > 1) {
     const nowAt = (NOW_I / (NOWF.length - 1) * 100).toFixed(1);   // where "now" sits on the 6 hr track: grey past, white now, yellow future
-    const grad = week ? 'linear-gradient(90deg,#fff,#ffd23f)' : `linear-gradient(90deg,rgba(255,255,255,.35),#fff ${nowAt}%,#ffd23f ${nowAt}%,#ffd23f)`;
+    const grad = '#fff';                         // white; precipitation at the chosen spot is painted on by trackColours()
     // 7 days: a faint line at each midnight and the day's name over its stretch of the track
     let days = '', endLabel = frames[frames.length - 1].label;
+    const at = (p) => `calc(2.5px + ${p.toFixed(4)} * (100% - 5px))`;   // the 5 px bar's centre runs from 2.5 px in to 2.5 px from the end
+    if (!week && NOWF.length > 1) days = `<i style="left:${at(NOW_I / (NOWF.length - 1))}"></i><b style="left:${at(NOW_I / (NOWF.length - 1))}" data-w="1" data-d="Now"></b>`;
     if (week && frames[0].time) {
       const n = frames.length - 1, pos = (t) => { let i = frames.findIndex((f) => f.time >= t); return (i < 0 ? n : i) / n; };
       const wd = (t) => new Date(t * 1000).toLocaleDateString([], { weekday: 'short' });
-      const at = (p) => `calc(2.5px + ${p.toFixed(4)} * (100% - 5px))`;   // the 5 px bar's centre runs from 2.5 px in to 2.5 px from the end
       const mid = new Date(frames[0].time * 1000); mid.setHours(24, 0, 0, 0);
       const cuts = [];
       for (let t = mid.getTime() / 1000; t < frames[n].time; t = (() => { const d = new Date(t * 1000); d.setDate(d.getDate() + 1); return d.getTime() / 1000; })()) cuts.push(t);
@@ -767,7 +840,7 @@ function setLayer() {
       endLabel = wd(frames[n].time);
     }
     $('#ticks').innerHTML = `<span>${frames[0].label}</span><div id="trk"><input type="range" id="scrub" min="0" max="${frames.length - 1}" step="1" value="${frame}" aria-label="Scroll through radar frames" style="--trk:${grad}"><div id="dmarks" aria-hidden="true">${days}</div></div><span>${endLabel}</span>`;
-    dayLabels();
+    dayLabels(); trackColours();
     const sc = $('#scrub');
     const pause = () => { if (playing) { playing = false; clearInterval(timer); $('#pi').textContent = '▶'; } };
     sc.addEventListener('pointerdown', pause); sc.addEventListener('touchstart', pause, { passive: true });
@@ -1716,7 +1789,7 @@ function choose(lat, lon, name) {
   pin = isMe ? null : L.circleMarker([lat, lon], { radius: 8, color: '#fff', weight: 3, fillColor: '#2f6fed', fillOpacity: 1 }).addTo(map);
   $('#place').textContent = state.spot.name;
   if (!name) placeName(lat, lon);
-  store.set('spot', state.spot); starState(); loadForecast();
+  store.set('spot', state.spot); starState(); loadForecast(); trackColours();
 }
 async function placeName(lat, lon) {
   try { const p = (await getJSON(`https://api.weather.gov/points/${lat.toFixed(4)},${lon.toFixed(4)}`)).properties?.relativeLocation?.properties;
@@ -1748,7 +1821,8 @@ async function loadForecast() {
   try {
     const d = await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
       `&current=temperature_2m,apparent_temperature,relative_humidity_2m,dew_point_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl,weather_code,visibility,precipitation,uv_index` +
-      `&hourly=temperature_2m,dew_point_2m,pressure_msl,precipitation_probability,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset` +
+      `&hourly=temperature_2m,dew_point_2m,pressure_msl,precipitation_probability,weather_code,snowfall,wind_speed_10m,wind_direction_10m,wind_gusts_10m` +
+      `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,snowfall_sum,rain_sum,sunrise,sunset` +
       `&temperature_unit=${m ? 'celsius' : 'fahrenheit'}&wind_speed_unit=${m ? 'kmh' : 'mph'}&precipitation_unit=${m ? 'mm' : 'inch'}&timezone=auto&forecast_days=10`);
     if (id !== fcReq) return;
     renderForecast(d, m);
@@ -1762,9 +1836,7 @@ function renderForecast(d, m) {
   const now = Math.max(0, H.time.findIndex((t) => t >= c.time.slice(0, 13)));
   $('#temp').textContent = Math.round(c.temperature_2m) + '°';
   $('#sub').textContent = `${ic} ${lbl} · Feels ${Math.round(c.apparent_temperature)}° · ${compass(c.wind_direction_10m)} ${Math.round(c.wind_speed_10m)} ${wu}`;
-  $('#hours').innerHTML = H.time.slice(now, now + 24).map((t, j) => { const i = now + j;
-    return `<div class="hr"><span class="sm">${j ? new Date(t).toLocaleTimeString([], { hour: 'numeric' }) : 'Now'}</span>
-    <span class="ic">${wx(H.weather_code[i])[1]}</span><b>${Math.round(H.temperature_2m[i])}°</b><span class="rn">${H.precipitation_probability[i] ?? 0}%</span></div>`; }).join('');
+  renderOutlook(d, m);
   const D = d.daily, lo = Math.min(...D.temperature_2m_min), hi = Math.max(...D.temperature_2m_max), span = Math.max(1, hi - lo);
   $('#days').innerHTML = D.time.map((t, i) => { const a = D.temperature_2m_min[i], b = D.temperature_2m_max[i];
     return `<div class="day"><span class="d">${i ? new Date(t + 'T12:00').toLocaleDateString([], { weekday: 'short' }) : 'Today'}</span>
@@ -1783,6 +1855,77 @@ function renderForecast(d, m) {
     ['Gusts', Math.round(c.wind_gusts_10m) + ' ' + wu], ['Visibility', m ? (c.visibility / 1000).toFixed(1) + ' km' : (c.visibility / 1609).toFixed(1) + ' mi'], ['UV index', Math.round(c.uv_index ?? 0)],
     ['Precip now', c.precipitation + (m ? ' mm' : ' in')], ['Sunrise', tm(D.sunrise[0])], ['Sunset', tm(D.sunset[0])]];
   $('#grid').innerHTML = cells.map(([k, v]) => `<div><span class="sm">${k}</span><b>${esc(v)}</b></div>`).join('');
+}
+// ---- 10-day outlook: one scrollable chart with the temperature as a continuous line, the chance of
+// precipitation as hourly bars (rain green, snow blue, ice pink, like the radar) and the wind as arrows.
+// Drag or tap across it to read any hour.
+function renderOutlook(d, m) {
+  const H = d.hourly, D = d.daily, el = $('#outlook'); if (!el || !H || !H.time) return;
+  const n = H.time.length, DW = innerWidth <= 600 ? 80 : 96, PX = DW / 24, W = Math.round(DW * D.time.length);
+  const yDay = 14, yIcon = 37, yPct = 55, tT = 72, tB = 140, bT = 152, bB = 196, wY = 212, Ht = 236;
+  const temps = H.temperature_2m.map((v) => v ?? NaN), ok = temps.filter((v) => !isNaN(v));
+  if (!ok.length) return;
+  const lo = Math.min(...ok), hi = Math.max(...ok), pad = Math.max(1.5, (hi - lo) * .06);
+  const Y = (v) => tB - (v - lo + pad) / (hi - lo + 2 * pad) * (tB - tT), X = (i) => (i + .5) * PX;
+  const F = (v) => m ? v * 1.8 + 32 : v, mph = (v) => m ? v / 1.609 : v, wu = m ? 'km/h' : 'mph';
+  const idx = (s) => (new Date(s) - new Date(H.time[0])) / 3600000;      // hours since the chart's start (local times)
+  const cur = d.current && d.current.time ? Math.max(0, idx(d.current.time)) : 0, xNow = (cur + .5) * PX;
+  const kind = (i) => [56, 57, 66, 67].includes(H.weather_code[i]) ? 2 : (H.snowfall && H.snowfall[i] > 0) || F(temps[i]) <= 33 ? 1 : 0;
+  const KC = ['#38b83c', '#5aa9ff', '#ff8fd6'];
+  let s = '';
+  // daylight bands, day dividers, day names, icons, each day's top chance
+  D.time.forEach((t, k) => {
+    const x0 = k * DW, sr = D.sunrise ? idx(D.sunrise[k]) : null, ss = D.sunset ? idx(D.sunset[k]) : null;
+    if (sr != null && ss != null && ss > sr) s += `<rect x="${(sr * PX).toFixed(1)}" y="${tT - 8}" width="${((ss - sr) * PX).toFixed(1)}" height="${bB - tT + 8}" fill="rgba(255,255,255,.04)"/>`;
+    if (k) s += `<line x1="${x0}" x2="${x0}" y1="2" y2="${Ht - 2}" stroke="#262e3c"/>`;
+    const dd = new Date(t + 'T12:00'), name = k ? `${dd.toLocaleDateString([], { weekday: 'short' })} ${dd.getDate()}` : 'Today';
+    s += `<text x="${x0 + DW / 2}" y="${yDay}" class="od">${esc(name)}</text><text x="${x0 + DW / 2}" y="${yIcon}" class="oi">${wx(D.weather_code[k])[1]}</text>`;
+    const p = D.precipitation_probability_max ? D.precipitation_probability_max[k] ?? 0 : 0;
+    if (p >= 10) { const sn = D.snowfall_sum && D.snowfall_sum[k] > 0 && !(D.rain_sum && D.rain_sum[k] > 0); s += `<text x="${x0 + DW / 2}" y="${yPct}" class="op" fill="${sn ? KC[1] : KC[0]}">${p}%</text>`; }
+  });
+  // chance-of-precipitation bars, one per hour
+  s += `<line x1="0" x2="${W}" y1="${bT}" y2="${bT}" class="og"/><line x1="0" x2="${W}" y1="${(bT + bB) / 2}" y2="${(bT + bB) / 2}" class="og"/><line x1="0" x2="${W}" y1="${bB}" y2="${bB}" stroke="#2f3848"/>`;
+  for (let i = 0; i < n; i++) { const p = H.precipitation_probability[i] ?? 0; if (p < 3) continue;
+    const h = p / 100 * (bB - bT); s += `<rect x="${(i * PX + .4).toFixed(1)}" y="${(bB - h).toFixed(1)}" width="${(PX - .8).toFixed(1)}" height="${h.toFixed(1)}" fill="${KC[kind(i)]}" opacity=".85"/>`; }
+  s += `<text x="3" y="${bT + 9}" class="ol">100%</text><text x="3" y="${(bT + bB) / 2 + 9}" class="ol">50%</text>`;
+  // temperature: a smooth line coloured by temperature, with a soft fill below
+  const P = []; temps.forEach((v, i) => { if (!isNaN(v)) P.push([X(i), Y(v)]); });
+  let path = `M${P[0][0].toFixed(1)},${P[0][1].toFixed(1)}`;
+  for (let i = 0; i < P.length - 1; i++) { const p0 = P[Math.max(0, i - 1)], p1 = P[i], p2 = P[i + 1], p3 = P[Math.min(P.length - 1, i + 2)];
+    path += `C${(p1[0] + (p2[0] - p0[0]) / 6).toFixed(1)},${(p1[1] + (p2[1] - p0[1]) / 6).toFixed(1)} ${(p2[0] - (p3[0] - p1[0]) / 6).toFixed(1)},${(p2[1] - (p3[1] - p1[1]) / 6).toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`; }
+  const stops = [0, .2, .4, .6, .8, 1].map((f) => `<stop offset="${f}" stop-color="${tempColor(F(hi - (hi - lo) * f))}"/>`).join('');
+  s = `<defs><linearGradient id="otg" gradientUnits="userSpaceOnUse" x1="0" y1="${Y(hi)}" x2="0" y2="${Y(lo)}">${stops}</linearGradient></defs>` + s;
+  s += `<path d="${path}L${P[P.length - 1][0].toFixed(1)},${tB}L${P[0][0].toFixed(1)},${tB}Z" fill="url(#otg)" opacity=".13"/><path d="${path}" fill="none" stroke="url(#otg)" stroke-width="2.6" stroke-linejoin="round"/>`;
+  // each day's high and low, marked on the line
+  D.time.forEach((t, k) => { let a = -1, b = -1;
+    for (let i = k * 24; i < Math.min(n, k * 24 + 24); i++) { if (isNaN(temps[i])) continue; if (a < 0 || temps[i] > temps[a]) a = i; if (b < 0 || temps[i] < temps[b]) b = i; }
+    if (a < 0) return;
+    const lx = (x) => Math.max(13, Math.min(W - 13, x));      // keep labels inside the chart's ends
+    s += `<circle cx="${X(a)}" cy="${Y(temps[a])}" r="2.6" fill="${tempColor(F(temps[a]))}"/><text x="${lx(X(a))}" y="${Y(temps[a]) - 7}" class="oh">${Math.round(temps[a])}°</text>`;
+    s += `<circle cx="${X(b)}" cy="${Y(temps[b])}" r="2.6" fill="${tempColor(F(temps[b]))}"/><text x="${lx(X(b))}" y="${Y(temps[b]) + 15}" class="olo">${Math.round(temps[b])}°</text>`; });
+  // wind: an arrow every 6 hours pointing the way the wind blows, coloured by speed, with the speed below
+  const wcol = (v) => { const x = mph(v); return x < 8 ? '#8fa0b5' : x < 15 ? '#9be07a' : x < 25 ? '#ffd23f' : x < 35 ? '#ff8c1a' : '#ff4d4d'; };
+  for (let i = 3; i < n; i += 6) { const v = H.wind_speed_10m && H.wind_speed_10m[i], dir = H.wind_direction_10m && H.wind_direction_10m[i]; if (v == null || dir == null) continue;
+    const c = wcol(v);
+    s += `<g transform="translate(${X(i).toFixed(1)},${wY}) rotate(${(dir + 180) % 360})"><path d="M0,-6.5L3.6,1.5L0,-.3L-3.6,1.5Z" fill="${c}"/><line x1="0" y1="-1" x2="0" y2="5.5" stroke="${c}" stroke-width="1.6"/></g>`;
+    s += `<text x="${X(i).toFixed(1)}" y="${wY + 19}" class="ow" fill="${c}">${Math.round(v)}</text>`; }
+  // past hours dimmed, a dashed line at now, and the reading cursor
+  s += `<rect x="0" y="${tT - 8}" width="${Math.max(0, xNow).toFixed(1)}" height="${Ht - tT + 8}" fill="rgba(16,20,28,.55)"/>`;
+  s += `<line x1="${xNow}" x2="${xNow}" y1="${tT - 10}" y2="${Ht}" stroke="#fff" stroke-opacity=".7" stroke-dasharray="3 3"/>`;
+  s += `<line id="ocur" x1="0" x2="0" y1="${tT - 10}" y2="${Ht}" stroke="#fff" stroke-width="1.5" opacity="0"/>`;
+  el.innerHTML = `<div class="okey"><span><b style="background:linear-gradient(90deg,#5aa9ff,#9be07a,#ffd23f,#ff8c1a)"></b>Temperature</span><span><b style="background:${KC[0]}"></b>Rain</span><span><b style="background:${KC[1]}"></b>Snow</span><span><b style="background:${KC[2]}"></b>Ice</span><span>➤ Wind (${wu})</span></div>
+    <div class="oread" id="oread"></div><div class="oscroll"><svg width="${W}" height="${Ht}" viewBox="0 0 ${W} ${Ht}">${s}</svg></div>`;
+  // reading: tap or drag across the chart
+  const read = (i) => { i = Math.max(0, Math.min(n - 1, i)); const t = new Date(H.time[i]), p = H.precipitation_probability[i] ?? 0, k = kind(i);
+    const wd = H.wind_speed_10m ? `${compass(H.wind_direction_10m[i])} ${Math.round(H.wind_speed_10m[i])}${H.wind_gusts_10m ? `, gusts ${Math.round(H.wind_gusts_10m[i])}` : ''} ${wu}` : '';
+    $('#oread').innerHTML = `<b>${esc(t.toLocaleDateString([], { weekday: 'short' }) + ' ' + t.toLocaleTimeString([], { hour: 'numeric' }))}</b> · ${wx(H.weather_code[i])[1]} ${Math.round(temps[i])}° · <span style="color:${KC[k]}">${p}% ${['rain', 'snow', 'ice'][k]}</span> · ${esc(wd)}`;
+    const c = el.querySelector('#ocur'); c.setAttribute('x1', X(i)); c.setAttribute('x2', X(i)); c.setAttribute('opacity', '1'); };
+  const svg = el.querySelector('svg'), sc = el.querySelector('.oscroll');
+  const at = (e) => { const r = svg.getBoundingClientRect(); return Math.floor((e.clientX - r.left) / PX); };
+  svg.addEventListener('pointerdown', (e) => read(at(e)));
+  svg.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' || e.buttons) read(at(e)); });
+  read(Math.floor(cur));
+  sc.scrollLeft = Math.max(0, xNow - 40);
 }
 function graph(series, xs, fmt, range, bars) {
   const W = 340, Hh = 120, padL = 34, padB = 16, all = series.flatMap((s) => s[0]).filter((v) => v != null);
