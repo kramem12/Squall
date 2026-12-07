@@ -149,12 +149,12 @@ h3{color:#8fa0b5;font-size:13px;margin:20px 16px 8px}
 #cal{padding:0 12px 10px}
 .calg{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
 .calg .wk{text-align:center;font-size:11px;font-weight:700;color:var(--mute);padding-bottom:2px}
-.calg .cd{position:relative;background:#1a202b;border-radius:8px;padding:4px 2px 5px;display:flex;flex-direction:column;align-items:center;min-height:62px;line-height:1.15}
-.calg .wi{position:absolute;top:3px;right:3px;font-size:11.5px;line-height:1;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif}
+.calg .cd{position:relative;background:#1a202b;border-radius:8px;padding:25px 2px 6px;display:flex;flex-direction:column;align-items:center;min-height:80px;line-height:1.15}
+.calg .wi{position:absolute;top:3px;right:2px;font-size:19px;line-height:1;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif}
 .calg .cd.off{background:transparent}
 .calg .cd.now{box-shadow:inset 0 0 0 1.5px #fff}
 .calg .cd.far{opacity:.72}
-.calg .dn{align-self:flex-start;margin-left:4px;font-size:10px;color:var(--mute);white-space:nowrap}
+.calg .dn{position:absolute;top:4px;left:4px;font-size:10px;color:var(--mute);white-space:nowrap}
 .calg .cd b{font-size:15px;margin-top:1px}
 .calg .lo{font-size:12px;color:#aeb8c6}
 .calg .pc{font-size:10.5px;font-weight:700;min-height:12px}
@@ -2232,7 +2232,7 @@ function renderCal30(days, n, m) {
     if (d.hi == null) { cells.push(`<div class="cd"><span class="dn">${dn}</span><span class="lo">—</span></div>`); return; }
     const snow = F(d.hi) <= 34, pc = k < 10 && d.pc != null && d.pc >= 10 ? `<span class="pc">${pChance(d.pc, snow ? 1 : 0)}</span>` : '<span class="pc"></span>';
     // the day's symbol: rain or snow only when it's over 80% likely; otherwise sun and clouds from cloud cover
-    const sym = d.pc != null && d.pc > 80 ? (snow ? ['🌨️', 'Snow'] : ['🌧️', 'Rain']) : d.cc == null ? null
+    const sym = d.pc != null && d.pc > 80 ? (snow ? ['❄️', 'Snow'] : ['💧', 'Rain']) : d.cc == null ? null   // precipitation: just the drop or the flake
       : d.cc <= 30 ? ['☀️', 'Sunny'] : d.cc <= 70 ? ['⛅️', 'Partly cloudy'] : ['☁️', 'Cloudy'];
     const lo = F(d.lo) <= 32 ? ` style="color:${panelTemp(F(d.lo))}"` : '';
     cells.push(`<div class="cd${k === 0 ? ' now' : ''}${k > 15 ? ' far' : ''}"><span class="dn">${dn}</span>${sym ? `<span class="wi" title="${sym[1]}" aria-label="${sym[1]}">${sym[0]}</span>` : ''}<b style="color:${panelTemp(F(d.hi))}">${Math.round(d.hi)}°</b><span class="lo"${lo}>${Math.round(d.lo)}°</span>${pc}</div>`);
