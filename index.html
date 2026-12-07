@@ -1880,7 +1880,7 @@ function renderForecast(d, m) {
 // Drag or tap across it to read any hour.
 function renderOutlook(d, m) {
   const H = d.hourly, D = d.daily, el = $('#outlook'); if (!el || !H || !H.time) return;
-  const n = H.time.length, DW = innerWidth <= 600 ? 80 : 96, PX = DW / 24, W = Math.round(DW * D.time.length);
+  const n = H.time.length, DW = innerWidth <= 600 ? 80 : 96, PX = DW / 24, W = Math.round(DW * D.time.length), OP = 16;   // OP: breathing room at both ends
   const yDay = 14, yIcon = 37, yPct = 55, tT = 80, tB = 146, bT = 156, bB = 198, wY = 214, Ht = 238;
   const temps = H.temperature_2m.map((v) => v ?? NaN), ok = temps.filter((v) => !isNaN(v));
   if (!ok.length) return;
@@ -1942,18 +1942,18 @@ function renderOutlook(d, m) {
   s += `<line x1="${xNow}" x2="${xNow}" y1="${tT - 10}" y2="${Ht}" stroke="#fff" stroke-opacity=".7" stroke-dasharray="3 3"/>`;
   s += `<line id="ocur" x1="0" x2="0" y1="${tT - 10}" y2="${Ht}" stroke="#fff" stroke-width="1.5" opacity="0"/>`;
   el.innerHTML = `<div class="okey"><span><b style="background:linear-gradient(90deg,#5aa9ff,#9be07a,#ffd23f,#ff8c1a)"></b>Temperature</span><span><b style="background:${KC[0]}"></b>Rain</span><span><b style="background:${KC[1]}"></b>Snow</span><span><b style="background:${KC[2]}"></b>Ice</span><span>➤ Wind (${wu})</span></div>
-    <div class="oread" id="oread"></div><div class="oscroll"><svg width="${W}" height="${Ht}" viewBox="0 0 ${W} ${Ht}">${s}</svg></div>`;
+    <div class="oread" id="oread"></div><div class="oscroll"><svg width="${W + 2 * OP}" height="${Ht}" viewBox="0 0 ${W + 2 * OP} ${Ht}"><g transform="translate(${OP},0)">${s}</g></svg></div>`;
   // reading: tap or drag across the chart
   const read = (i) => { i = Math.max(0, Math.min(n - 1, i)); const t = new Date(H.time[i]), p = H.precipitation_probability[i] ?? 0, k = kind(i);
     const wd = H.wind_speed_10m ? `${compass(H.wind_direction_10m[i])} ${Math.round(H.wind_speed_10m[i])}${H.wind_gusts_10m ? `, gusts ${Math.round(H.wind_gusts_10m[i])}` : ''} ${wu}` : '';
     $('#oread').innerHTML = `<b>${esc(t.toLocaleDateString([], { weekday: 'short' }) + ' ' + t.toLocaleTimeString([], { hour: 'numeric' }))}</b> · ${wx(H.weather_code[i])[1]} ${Math.round(temps[i])}° · <span style="color:${KC[k]}">${p}% ${['rain', 'snow', 'ice'][k]}</span> · ${esc(wd)}`;
     const c = el.querySelector('#ocur'); c.setAttribute('x1', X(i)); c.setAttribute('x2', X(i)); c.setAttribute('opacity', '1'); };
   const svg = el.querySelector('svg'), sc = el.querySelector('.oscroll');
-  const at = (e) => { const r = svg.getBoundingClientRect(); return Math.floor((e.clientX - r.left) / PX); };
+  const at = (e) => { const r = svg.getBoundingClientRect(); return Math.floor((e.clientX - r.left - OP) / PX); };
   svg.addEventListener('pointerdown', (e) => read(at(e)));
   svg.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' || e.buttons) read(at(e)); });
   read(Math.floor(cur));
-  sc.scrollLeft = Math.max(0, xNow - 40);
+  sc.scrollLeft = Math.max(0, xNow + OP - 40);
 }
 // ---- week graphs, drawn at the panel's real width (redrawn when it changes) so text and lines stay crisp:
 // smooth lines, round-number gridlines, day names centred on each day, and a cursor that reads every
