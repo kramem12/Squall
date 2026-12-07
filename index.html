@@ -151,6 +151,11 @@ h3{color:#8fa0b5;font-size:13px;margin:20px 16px 8px}
 .calg .wk{text-align:center;font-size:11px;font-weight:700;color:var(--mute);padding-bottom:2px}
 .calg .cd{position:relative;background:#1a202b;border-radius:8px;padding:25px 2px 6px;display:flex;flex-direction:column;align-items:center;min-height:80px;line-height:1.15}
 .calg .wi{position:absolute;top:3px;right:2px;font-size:19px;line-height:1;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif}
+@media (min-width:601px){   /* wide screens: roomier days, bigger symbols */
+  .calg{gap:6px}.calg .cd{min-height:104px;padding-top:36px}
+  .calg .wi{font-size:30px;top:6px;right:8px}.calg .dn{font-size:12px;top:7px;left:9px}
+  .calg .cd b{font-size:20px}.calg .lo{font-size:14px}.calg .pc{font-size:12.5px}
+}
 .calg .cd.off{background:transparent}
 .calg .cd.now{box-shadow:inset 0 0 0 1.5px #fff}
 .calg .cd.far{opacity:.72}
