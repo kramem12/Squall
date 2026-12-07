@@ -156,6 +156,16 @@ def run(p, name, opts):
     test("6 hr: radar colour key shown", lambda: (visible("#model .rkey"), text("#model")))
     flicker("6hr")
     test("6 hr: playback never blanks the radar", lambda: (play_blank("6hr_play")["blank"] == 0, log["flicker"]["6hr_play"]))
+    # live radar zoomed in over the strongest echo on screen
+    scrub_to(0.05); page.wait_for_timeout(4000)
+    img = np.asarray(Image.open(io.BytesIO(page.screenshot())).convert("RGB")).astype(np.int16)
+    h, w = img.shape[:2]; sat = (img.max(-1) - img.min(-1))[: h - 330, : w - 60]; ys, xs = np.nonzero(sat > 90)
+    if len(xs):
+        back = js("() => { const c = squall.map.getCenter(); return [c.lat, c.lng, squall.map.getZoom()]; }")
+        cx, cy = int(np.median(xs)), int(np.median(ys))
+        js(f"() => squall.map.setZoomAround(L.point({cx}, {cy}), 6, {{ animate: false }})"); shot("6hr-past-region", 4)
+        js(f"() => squall.map.setZoomAround(L.point({cx}, {cy}), 10, {{ animate: false }})"); shot("6hr-past-zoom10", 4)
+        js(f"() => squall.map.setView([{back[0]}, {back[1]}], {back[2]}, {{ animate: false }})"); page.wait_for_timeout(1500)
     drag_flicker("6hr_drag", 1)
     drag_flicker("6hr_fling", 7)
     test("6 hr: dragging the slider never blanks the radar",
@@ -261,6 +271,7 @@ def run(p, name, opts):
         ramp: 'https://mesonet.agron.iastate.edu/docs/nexrad_mosaic/n0q_ramp.png' };
       for (const [k, u] of Object.entries(urls)) { try { const r = await fetch(u, { mode: 'cors' }); out[k] = r.status + ' ' + (r.headers.get('content-type') || '') + ' ' + (await r.blob()).size; } catch (e) { out[k] = 'blocked: ' + e.message; } }
       out.fronts = (window.squall && squall.fronts) ? squall.fronts() : 'n/a';
+      out.live = (window.squall && squall.live) ? squall.live() : 'n/a';
       return out; }""")
 
     # ---- published data

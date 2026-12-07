@@ -276,7 +276,102 @@ map.createPane('wx').style.zIndex = 350;
 const tile = (name, attribution) => L.tileLayer(`${IEM}${name}/{z}/{x}/{y}.png?_={stamp}`, { pane: 'wx', className: 'fade', opacity: 0, maxNativeZoom: 12, maxZoom: 19, stamp: () => stamp, attribution })
   .on('loading', function () { this._ok = false; }).on('load', function () { this._ok = true; });
 let stamp = Date.now();
-const PAST = [50, 45, 40, 35, 30, 25, 20, 15, 10, 5, 0].map((m) => ({ label: m ? `−${m} min` : 'Now', t: -m, layer: tile(`nexrad-n0q-900913${m ? '-m' + String(m).padStart(2, '0') + 'm' : ''}`, 'Radar: NOAA NEXRAD via IEM') }));
+// ---- live radar in Squall's own style: IEM's radar tiles are decoded back to dBZ, specks and clear-air
+// echoes (under 10 dBZ) removed, values blended smoothly when zoomed in, and coloured rain/snow/ice
+// like the forecast (precipitation type from the latest HRRR run, as in the 6-hour forecast).
+const LIVE = { lut: null, near: new Map(), type: null, parents: new Map() };
+LIVE.ready = new Promise((res) => {
+  const i = new Image(); i.crossOrigin = 'anonymous';
+  i.onload = () => { try {
+    const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight; const x = c.getContext('2d'); x.drawImage(i, 0, 0);
+    const W = c.width, row = x.getImageData(0, Math.floor(c.height / 2), W, 1).data, lut = new Map();
+    // the ramp: colour index k (k = 0 no data) is k*0.5 - 32.5 dBZ, which is Squall's code k - 45
+    const idx = (xp) => W >= 256 ? xp : W >= 240 ? xp + 1 : Math.round(xp * 255 / (W - 1));
+    for (let xp = 0; xp < W; xp++) { const o = xp * 4; if (row[o + 3] < 128) continue; const k = idx(xp); if (k < 1) continue;
+      const key = (row[o] << 16) | (row[o + 1] << 8) | row[o + 2]; if (!lut.has(key)) lut.set(key, k - 45); }
+    LIVE.lut = lut.size > 100 ? lut : null; LIVE.rampW = W;
+  } catch { LIVE.lut = null; } res(); };
+  i.onerror = () => res(); i.src = 'https://mesonet.agron.iastate.edu/docs/nexrad_mosaic/n0q_ramp.png';
+});
+function liveCode(r, g, b) {                 // tile colour -> code; near-misses go to the closest ramp colour
+  const key = (r << 16) | (g << 8) | b; let c = LIVE.lut.get(key); if (c !== undefined) return c;
+  c = LIVE.near.get(key); if (c !== undefined) return c;
+  let best = -999, bd = 1e9; LIVE.lut.forEach((v, k) => { const d = Math.abs((k >> 16) - r) + Math.abs(((k >> 8) & 255) - g) + Math.abs((k & 255) - b); if (d < bd) { bd = d; best = v; } });
+  c = bd <= 30 ? best : -999; LIVE.near.set(key, c); return c;
+}
+function liveType(tl) {                      // precipitation type for the live radar: the 6-hour forecast's first map
+  const e = tl && tl.det[0]; if (!e || (LIVE.type && LIVE.type.url === e.ty)) return;
+  const i = new Image(); i.onload = () => { const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight;
+    const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(i, 0, 0);
+    LIVE.type = { url: e.ty, d: x.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height, nw: tl.db.getNorthWest(), se: tl.db.getSouthEast() }; };
+  i.src = e.ty;
+}
+// one decoded, de-speckled data tile (zoom 8 holds the full radar detail); shared by the tiles zoomed in on it
+function liveParent(layer, x, y, z) {
+  const url = L.Util.template(layer._url, L.Util.extend({ x, y, z, s: '' }, layer.options));
+  if (LIVE.parents.has(url)) return LIVE.parents.get(url);
+  const p = new Promise((res, rej) => {
+    const img = new Image(); img.crossOrigin = 'anonymous';
+    img.onload = () => { try {
+      const c = document.createElement('canvas'); c.width = c.height = 256; const x2 = c.getContext('2d', { willReadFrequently: true }); x2.drawImage(img, 0, 0);
+      const px = x2.getImageData(0, 0, 256, 256).data, raw = new Int16Array(65536);
+      for (let k = 0; k < 65536; k++) { const o = k * 4; raw[k] = px[o + 3] < 128 ? -999 : liveCode(px[o], px[o + 1], px[o + 2]); }
+      const out = new Uint8Array(65536).fill(34);       // 34 = nothing (just under the first colour, like the forecast maps)
+      for (let yy = 0; yy < 256; yy++) for (let xx = 0; xx < 256; xx++) {
+        const k = yy * 256 + xx, v = raw[k]; if (v < 40) continue;
+        let n = 0, m = 0;                                // keep an echo only if enough neighbours have echoes too
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { if (!dx && !dy) continue; const X = xx + dx, Y = yy + dy;
+          if (X < 0 || Y < 0 || X > 255 || Y > 255) continue; m++; if (raw[Y * 256 + X] >= 40) n++; }
+        if (n >= (m === 8 ? 3 : 2)) out[k] = Math.min(255, v);
+      }
+      res(out);
+    } catch (e) { rej(e); } };
+    img.onerror = rej; img.src = url;
+  });
+  LIVE.parents.set(url, p);
+  if (LIVE.parents.size > 160) LIVE.parents.delete(LIVE.parents.keys().next().value);
+  p.catch(() => LIVE.parents.delete(url));
+  return p;
+}
+const LiveTiles = L.TileLayer.extend({
+  createTile(coords, done) {
+    const c = document.createElement('canvas'); c.width = c.height = 256;
+    LIVE.ready.then(async () => {
+      try {
+        if (!LIVE.lut) throw new Error('no ramp');
+        const z = coords.z, D = Math.min(z, 8), s = z - D, f = 1 << s;
+        const codes = await liveParent(this, coords.x >> s, coords.y >> s, D);
+        const ox = (coords.x & (f - 1)) * 256 / f, oy = (coords.y & (f - 1)) * 256 / f;
+        const cx = c.getContext('2d'), out = cx.createImageData(256, 256), d = out.data, pal = RV.pal, T = LIVE.type;
+        let t0, t1; if (T) { t0 = map.project(T.nw, z); t1 = map.project(T.se, z); }
+        const gx0 = coords.x * 256, gy0 = coords.y * 256;
+        for (let j = 0; j < 256; j++) {
+          const v = f > 1 ? oy + (j + .5) / f - .5 : oy + j, y0 = Math.max(0, Math.min(255, Math.floor(v))), y1 = Math.min(255, y0 + 1), fy = f > 1 ? Math.max(0, Math.min(1, v - Math.floor(v))) : 0;
+          for (let i = 0; i < 256; i++) {
+            const u = f > 1 ? ox + (i + .5) / f - .5 : ox + i, x0 = Math.max(0, Math.min(255, Math.floor(u))), x1 = Math.min(255, x0 + 1), fx = f > 1 ? Math.max(0, Math.min(1, u - Math.floor(u))) : 0;
+            // smooth blend of the four nearest radar values when zoomed in past the data's own detail
+            const val = f > 1 ? (codes[y0 * 256 + x0] * (1 - fx) + codes[y0 * 256 + x1] * fx) * (1 - fy) + (codes[y1 * 256 + x0] * (1 - fx) + codes[y1 * 256 + x1] * fx) * fy + .5 : codes[y0 * 256 + x0];
+            if (val < 40) continue;
+            let r = 0;
+            if (T) { const tx = Math.floor((gx0 + i - t0.x) / (t1.x - t0.x) * T.w), ty = Math.floor((gy0 + j - t0.y) / (t1.y - t0.y) * T.h);
+              if (tx >= 0 && ty >= 0 && tx < T.w && ty < T.h) { const o = (ty * T.w + tx) * 4; r = T.d[o + 1] > T.d[o] && T.d[o + 1] >= T.d[o + 2] ? 1 : T.d[o + 2] > T.d[o] ? 2 : 0; } }
+            const p = (r * 256 + Math.min(255, val | 0)) * 4, o = (j * 256 + i) * 4;
+            d[o] = pal[p]; d[o + 1] = pal[p + 1]; d[o + 2] = pal[p + 2]; d[o + 3] = pal[p + 3] ? 205 : 0;
+          }
+        }
+        cx.putImageData(out, 0, 0); done(null, c);
+      } catch (e) {                            // can't decode: show IEM's own image instead
+        const img = new Image(); img.crossOrigin = 'anonymous';
+        img.onload = () => { c.getContext('2d').drawImage(img, 0, 0); done(null, c); }; img.onerror = (er) => done(er, c);
+        img.src = L.Util.template(this._url, L.Util.extend({ x: coords.x, y: coords.y, z: Math.min(coords.z, 12), s: '' }, this.options));
+      }
+    });
+    return c;
+  },
+});
+const liveTile = (name, attribution) => new LiveTiles(`${IEM}${name}/{z}/{x}/{y}.png?_={stamp}`, { pane: 'wx', className: 'fade', opacity: 0, maxZoom: 19, stamp: () => stamp, attribution })
+  .on('loading', function () { this._ok = false; }).on('load', function () { this._ok = true; });
+const PAST = [50, 45, 40, 35, 30, 25, 20, 15, 10, 5, 0].map((m) => ({ label: m ? `−${m} min` : 'Now', t: -m, live: true, layer: liveTile(`nexrad-n0q-900913${m ? '-m' + String(m).padStart(2, '0') + 'm' : ''}`, 'Radar: NOAA NEXRAD via IEM') }));
 // HRRR future radar every 15 minutes out to 6 hours
 const FUTURE = Array.from({ length: 25 }, (_, i) => i * 15).map((m) => m === 0 ? PAST[PAST.length - 1] :
   ({ label: m < 60 ? `+${m} min` : m % 60 ? `+${Math.floor(m / 60)} h ${m % 60} m` : `+${m / 60} hr`, t: m, fut: true, layer: tile(`hrrr::REFD-F${String(m).padStart(4, '0')}-0`, 'Future radar: NOAA HRRR via IEM') }));
@@ -530,6 +625,8 @@ function timeline(m, entries, wideEntries, gen) {
 RV.attach(map);
 window.squall = { map, RV,             // handles for the site check: is any radar on screen right now?
   fronts: () => frontSets.map((x) => new Date(x.t * 1000).toISOString().slice(5, 16) + (x.ana ? ' A' : ' F') + ' ' + x.items.length),
+  live: () => { if (!LIVE.lut) return { lut: null, rampW: LIVE.rampW }; const inv = {}; LIVE.lut.forEach((v, k) => { if ([30, 40, 60, 80, 100, 120].includes(v)) inv[v] = '#' + k.toString(16).padStart(6, '0'); });
+    return { lut: LIVE.lut.size, rampW: LIVE.rampW, colours: inv, type: !!LIVE.type, parents: LIVE.parents.size }; },
   onScreen: () => (RV.ok && RV.any()) || [...visible, ...leaving].some((l) => map.hasLayer(l) && layerReady(l) && l.options.opacity > 0) };
 // ---- frame display: preload a few frames ahead, fade the new frame in on top of the old one
 // (which stays fully visible underneath, so the radar never dims or flashes), then hide the old one.
@@ -579,7 +676,7 @@ function showFrame() {
   });
   const f = frames[frame];
   const shownNow = [];
-  if (f && f.layer) shownNow.push({ l: f.layer, op: state.set.opacity });
+  if (f && f.layer) shownNow.push({ l: f.layer, op: f.live ? Math.min(1, state.set.opacity + 0.25) : state.set.opacity });   // live radar: same strength as the forecast
   // always "Sun 6:00 PM" style, so the pill doesn't change width between whole hours and quarter hours
   const when = (t) => { const d = new Date(t * 1000); return `${d.toLocaleDateString([], { weekday: 'short' })} ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`; };
   const main = state.layer === 'sat' ? 'Satellite'
@@ -589,7 +686,7 @@ function showFrame() {
   const slot = frames === MODEL || frames === NOWF;                 // views that can have estimated frames
   $('#ptime').innerHTML = `<span class="pt">${esc(main)}</span>${slot ? `<span class="est">${f.interp ? 'est.' : ''}</span>` : ''}`;
   showWapi(); shownNow.push(...showBuilt()); present(shownNow); drawModel(); frontsFollow();
-  if (frames === NOWF && f) { const k = f.built ? 'type' : 'nws'; if ($('#model').dataset.k !== k) { $('#model').dataset.k = k; $('#model').innerHTML = radarKey(f.built); } }
+  if (frames === NOWF && f) { const k = f.built || (f.live && LIVE.lut) ? 'type' : 'nws'; if ($('#model').dataset.k !== k) { $('#model').dataset.k = k; $('#model').innerHTML = radarKey(k === 'type'); } }
   if (needGrid() && (frames === MODEL || (windGrid && windGrid.built && Math.abs(windGrid.t - Date.now() / 1000) > 5400))) gridFollowsSlider();
   const sc = $('#scrub'); if (sc && +sc.value !== frame) sc.value = frame;
 }
@@ -840,6 +937,7 @@ function setNowFrames(m) {
   if (fut.length >= 12) {
     const bounds = L.latLngBounds(m.bounds), v = m.nowGenerated || m.generated;
     const vals = /^values/.test(m.nowFmt || ''), tl = vals ? timeline(m, m.now, [], v) : null;
+    if (tl && tl.det.length) liveType(tl);
     const nearest = (t) => tl && tl.det.reduce((b, x) => !b || Math.abs(x.t - t) < Math.abs(b.t - t) ? x : b, null);
     fut.forEach((f) => { const mins = Math.max(5, Math.round((f.t * 1000 - Date.now()) / 300000) * 5);
       NOWF.push({ built: true, vals, tl, fut: true, time: f.t, interp: !!f.interp, src: 'hrrr', bounds,
