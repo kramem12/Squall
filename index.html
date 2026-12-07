@@ -39,7 +39,11 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
 #pf button.on{background:var(--blue);color:#fff}
 #ticks{display:flex;align-items:center;gap:8px;z-index:500;background:rgba(16,20,28,.85);border-radius:22px;padding:0 14px;height:44px;backdrop-filter:blur(8px)}
 #ticks span{font-size:11px;color:var(--mute);white-space:nowrap;font-variant-numeric:tabular-nums}
-#scrub{flex:1;width:auto;height:44px;margin:0;background:transparent;-webkit-appearance:none;appearance:none;touch-action:none}
+#trk{flex:1;position:relative;height:44px;min-width:0}
+#scrub{width:100%;height:44px;margin:0;background:transparent;-webkit-appearance:none;appearance:none;touch-action:none;display:block}
+#days{position:absolute;inset:0;pointer-events:none}
+#days i{position:absolute;top:16px;width:1px;height:12px;margin-left:-.5px;background:rgba(10,14,20,.55)}
+#days b{position:absolute;top:1px;transform:translateX(-50%);font-size:9.5px;font-weight:600;color:rgba(255,255,255,.55);white-space:nowrap}
 #scrub::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:var(--trk)}
 #scrub::-moz-range-track{height:6px;border-radius:3px;background:var(--trk)}
 #scrub::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;border-radius:12px;background:#fff;margin-top:-9px;box-shadow:0 1px 4px rgba(0,0,0,.6)}
@@ -731,7 +735,23 @@ function setLayer() {
   if (frames.length > 1) {
     const nowAt = (NOW_I / (NOWF.length - 1) * 100).toFixed(1);   // where "now" sits on the 6 hr track: grey past, white now, yellow future
     const grad = week ? 'linear-gradient(90deg,#fff,#ffd23f)' : `linear-gradient(90deg,rgba(255,255,255,.35),#fff ${nowAt}%,#ffd23f ${nowAt}%,#ffd23f)`;
-    $('#ticks').innerHTML = `<span>${frames[0].label}</span><input type="range" id="scrub" min="0" max="${frames.length - 1}" step="1" value="${frame}" aria-label="Scroll through radar frames" style="--trk:${grad}"><span>${frames[frames.length - 1].label}</span>`;
+    // 7 days: a faint line at each midnight and the day's name over its stretch of the track
+    let days = '', endLabel = frames[frames.length - 1].label;
+    if (week && frames[0].time) {
+      const n = frames.length - 1, pos = (t) => { let i = frames.findIndex((f) => f.time >= t); return (i < 0 ? n : i) / n; };
+      const wd = (t) => new Date(t * 1000).toLocaleDateString([], { weekday: 'short' });
+      const at = (p) => `calc(12px + ${p.toFixed(4)} * (100% - 24px))`;
+      const mid = new Date(frames[0].time * 1000); mid.setHours(24, 0, 0, 0);
+      const cuts = [];
+      for (let t = mid.getTime() / 1000; t < frames[n].time; t = (() => { const d = new Date(t * 1000); d.setDate(d.getDate() + 1); return d.getTime() / 1000; })()) cuts.push(t);
+      cuts.forEach((t, k) => {
+        const p = pos(t), q = k + 1 < cuts.length ? pos(cuts[k + 1]) : 1;
+        days += `<i style="left:${at(p)}"></i>`;
+        if ((q - p) * 7 > 0.55) days += `<b style="left:${at((p + q) / 2)}">${wd(t)}</b>`;   // skip a label with no room (a partial last day)
+      });
+      endLabel = wd(frames[n].time);
+    }
+    $('#ticks').innerHTML = `<span>${frames[0].label}</span><div id="trk"><input type="range" id="scrub" min="0" max="${frames.length - 1}" step="1" value="${frame}" aria-label="Scroll through radar frames" style="--trk:${grad}"><div id="days" aria-hidden="true">${days}</div></div><span>${endLabel}</span>`;
     const sc = $('#scrub');
     const pause = () => { if (playing) { playing = false; clearInterval(timer); $('#pi').textContent = '▶'; } };
     sc.addEventListener('pointerdown', pause); sc.addEventListener('touchstart', pause, { passive: true });
