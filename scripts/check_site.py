@@ -258,8 +258,8 @@ def run(p, name, opts):
     js("() => document.querySelector('#handle').dispatchEvent(new PointerEvent('pointerup'))")
     page.wait_for_timeout(1500)
     test("forecast panel opens with the 10-day outlook chart and graphs", lambda: (
-        count("#outlook svg") == 1 and count("#outlook svg text.oh") >= 5 and count("#graphs svg") == 3,
-        "outlook=%s highs=%s graphs=%s" % (count("#outlook svg"), count("#outlook svg text.oh"), count("#graphs svg"))))
+        count("#outlook .oscroll > svg") == 1 and count("#outlook svg text.oh") >= 5 and count("#graphs .graph > svg") == 3,
+        "outlook=%s highs=%s graphs=%s" % (count("#outlook .oscroll > svg"), count("#outlook svg text.oh"), count("#graphs .graph > svg"))))
     shot("forecast-sheet")
 
     # ---- can the page read live-radar pixels (needed to recolour them)? and fronts
