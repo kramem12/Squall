@@ -151,6 +151,7 @@ h3{color:#8fa0b5;font-size:13px;margin:20px 16px 8px}
 .calg .wk{text-align:center;font-size:11px;font-weight:700;color:var(--mute);padding-bottom:2px}
 .calg .cd{position:relative;background:#1a202b;border-radius:8px;padding:25px 2px 6px;display:flex;flex-direction:column;align-items:center;min-height:80px;line-height:1.15}
 .calg .wi{position:absolute;top:3px;right:2px;font-size:19px;line-height:1;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif}
+.calg .wi .flk{display:block;width:1.08em;height:1.08em}
 @media (min-width:601px){   /* wide screens: roomier days, bigger symbols */
   .calg{gap:6px}.calg .cd{min-height:104px;padding-top:36px}
   .calg .wi{font-size:30px;top:6px;right:8px}.calg .dn{font-size:12px;top:7px;left:9px}
@@ -1988,8 +1989,10 @@ function renderOutlook(d, m) {
     if (sr != null && ss != null && ss > sr) s += `<rect x="${(sr * PX).toFixed(1)}" y="${tT - 8}" width="${((ss - sr) * PX).toFixed(1)}" height="${bB - tT + 8}" fill="rgba(255,255,255,.04)"/>`;
     if (k) s += `<line x1="${x0}" x2="${x0}" y1="2" y2="${Ht - 2}" stroke="#262e3c"/>`;
     const dd = new Date(t + 'T12:00'), name = k ? `${dd.toLocaleDateString([], { weekday: 'short' })} ${dd.getDate()}` : 'Today';
-    const sym = D.sym && D.sym[k] ? D.sym[k][0] : wx(D.weather_code[k])[1];          // the calendar's symbol when we have it
-    s += `<text x="${x0 + DW / 2}" y="${yDay}" class="od">${esc(name)}</text><text x="${x0 + DW / 2}" y="${yIcon}" class="oi">${sym}</text>`;
+    const sd = D.sym && D.sym[k], sym = sd ? sd[0] : wx(D.weather_code[k])[1];        // the calendar's symbol when we have it
+    s += `<text x="${x0 + DW / 2}" y="${yDay}" class="od">${esc(name)}</text>` + ((sd && sd[2]) || /^\u2744/.test(sym)
+      ? `<svg x="${(x0 + DW / 2 - 11).toFixed(1)}" y="${yIcon - 17}" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">${FLAKE_G}</svg>`
+      : `<text x="${x0 + DW / 2}" y="${yIcon}" class="oi">${sym}</text>`);
     let p = D.precipitation_probability_max ? D.precipitation_probability_max[k] ?? 0 : 0;
     if (!k && !(D.pcCal && D.pcCal[0]) && H.precipitation_probability) { p = 0; for (let i = Math.floor(cur) + 1; i <= Math.min(24, n - 1); i++) p = Math.max(p, H.precipitation_probability[i] ?? 0); }   // today: the hours ahead
     if (p >= 10) { const sn = D.snowDay && D.snowDay[k] != null ? D.snowDay[k] : D.snowfall_sum && D.snowfall_sum[k] > 0 && !(D.rain_sum && D.rain_sum[k] > 0), c = sn ? KC[1] : KC[0], cx = x0 + DW / 2;
@@ -2204,8 +2207,12 @@ async function calSnowShare(lat, lon) {          // Map date -> share of the day
 const snowDay = (d, m) => d.sf != null ? d.sf >= 0.5 : d.hi != null && d.lo != null && (m ? (d.hi + d.lo) / 2 * 1.8 + 32 : (d.hi + d.lo) / 2) <= 34;
 // one rule for each day's symbol, shared by the calendar and the 10-day chart: rain or snow when it's over
 // 70% likely, otherwise daytime cloudiness: sunny up to 30%, partly cloudy up to 80%, cloudy above
+const FLAKE_ARM = 'M12 12V1.8M12 6.4L9.7 4.2M12 6.4L14.3 4.2M12 9.3L10.5 8M12 9.3L13.5 8';
+const FLAKE_G = `<g fill="none" stroke="#cde6ff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${[0, 60, 120, 180, 240, 300]
+  .map((a) => `<path d="${FLAKE_ARM}"${a ? ` transform="rotate(${a} 12 12)"` : ''}/>`).join('')}</g>`;
+const FLAKE_SVG = `<svg class="flk" viewBox="0 0 24 24" aria-hidden="true">${FLAKE_G}</svg>`;
 function daySymbol(d, m) {
-  if (d.pc != null && d.pc > 70) return snowDay(d, m) ? ['❄\ufe0f', 'Snow'] : ['💧', 'Rain'];
+  if (d.pc != null && d.pc > 70) return snowDay(d, m) ? ['❄\ufe0f', 'Snow', FLAKE_SVG] : ['💧', 'Rain'];   // [emoji, name, drawn icon]
   if (d.cc == null) return null;
   return d.cc <= 30 ? ['☀\ufe0f', 'Sunny'] : d.cc <= 80 ? ['⛅\ufe0f', 'Partly cloudy'] : ['☁\ufe0f', 'Cloudy'];
 }
@@ -2308,7 +2315,7 @@ function renderCal30(days, n, m) {
     const snow = snowDay(d, m), pc = k < 10 && d.pc != null && d.pc >= 10 ? `<span class="pc">${pChance(d.pc, snow ? 1 : 0)}</span>` : '<span class="pc"></span>';
     const sym = daySymbol(d, m);
     const lo = F(d.lo) <= 32 ? ` style="color:${panelTemp(F(d.lo))}"` : '';
-    cells.push(`<div class="cd${k === 0 ? ' now' : ''}${k > 15 ? ' far' : ''}"><span class="dn">${dn}</span>${sym ? `<span class="wi" title="${sym[1]}" aria-label="${sym[1]}">${sym[0]}</span>` : ''}<b style="color:${panelTemp(F(d.hi))}">${Math.round(d.hi)}°</b><span class="lo"${lo}>${Math.round(d.lo)}°</span>${pc}</div>`);
+    cells.push(`<div class="cd${k === 0 ? ' now' : ''}${k > 15 ? ' far' : ''}"><span class="dn">${dn}</span>${sym ? `<span class="wi" title="${sym[1]}" aria-label="${sym[1]}">${sym[2] || sym[0]}</span>` : ''}<b style="color:${panelTemp(F(d.hi))}">${Math.round(d.hi)}°</b><span class="lo"${lo}>${Math.round(d.lo)}°</span>${pc}</div>`);
   });
   while (cells.length % 7) cells.push('<div class="cd off"></div>');
   const wk = [0, 1, 2, 3, 4, 5, 6].map((i) => new Date(2026, 1, 1 + i).toLocaleDateString([], { weekday: 'narrow' }));   // Feb 1 2026 is a Sunday
