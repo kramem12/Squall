@@ -41,9 +41,9 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
 #ticks span{font-size:11px;color:var(--mute);white-space:nowrap;font-variant-numeric:tabular-nums}
 #trk{flex:1;position:relative;height:44px;min-width:0}
 #scrub{width:100%;height:44px;margin:0;background:transparent;-webkit-appearance:none;appearance:none;touch-action:none;display:block}
-#days{position:absolute;inset:0;pointer-events:none}
-#days i{position:absolute;top:16px;width:1px;height:12px;margin-left:-.5px;background:rgba(10,14,20,.55)}
-#days b{position:absolute;top:1px;transform:translateX(-50%);font-size:9.5px;font-weight:600;color:rgba(255,255,255,.55);white-space:nowrap}
+#dmarks{position:absolute;inset:0;pointer-events:none}
+#dmarks i{position:absolute;top:16px;width:1px;height:12px;margin-left:-.5px;background:rgba(10,14,20,.55)}
+#dmarks b{position:absolute;top:1px;transform:translateX(-50%);font-size:9.5px;font-weight:600;color:rgba(255,255,255,.55);white-space:nowrap}
 #scrub::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:var(--trk)}
 #scrub::-moz-range-track{height:6px;border-radius:3px;background:var(--trk)}
 #scrub::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;border-radius:12px;background:#fff;margin-top:-9px;box-shadow:0 1px 4px rgba(0,0,0,.6)}
@@ -751,7 +751,7 @@ function setLayer() {
       });
       endLabel = wd(frames[n].time);
     }
-    $('#ticks').innerHTML = `<span>${frames[0].label}</span><div id="trk"><input type="range" id="scrub" min="0" max="${frames.length - 1}" step="1" value="${frame}" aria-label="Scroll through radar frames" style="--trk:${grad}"><div id="days" aria-hidden="true">${days}</div></div><span>${endLabel}</span>`;
+    $('#ticks').innerHTML = `<span>${frames[0].label}</span><div id="trk"><input type="range" id="scrub" min="0" max="${frames.length - 1}" step="1" value="${frame}" aria-label="Scroll through radar frames" style="--trk:${grad}"><div id="dmarks" aria-hidden="true">${days}</div></div><span>${endLabel}</span>`;
     const sc = $('#scrub');
     const pause = () => { if (playing) { playing = false; clearInterval(timer); $('#pi').textContent = '▶'; } };
     sc.addEventListener('pointerdown', pause); sc.addEventListener('touchstart', pause, { passive: true });
