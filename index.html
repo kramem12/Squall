@@ -761,6 +761,9 @@ window.squall = { map, RV,             // handles for the site check: is any rad
   live: () => { if (!LIVE.lut) return { lut: null, rampW: LIVE.rampW }; const inv = {}; LIVE.lut.forEach((v, k) => { if ([30, 40, 60, 80, 100, 120].includes(v)) inv[v] = '#' + k.toString(16).padStart(6, '0'); });
     return { lut: LIVE.lut.size, rampW: LIVE.rampW, colours: inv, type: !!LIVE.type, parents: LIVE.parents.size }; },
   cal: () => calStatus, calLoad: () => loadCal30(true), outlook: () => outStatus,
+  stale: () => { const f = frames[frame]; if (!f) return 0;      // forecast showing with live radar still on, or the reverse
+    if (f.built) return allFrames.filter((x) => x.live && map.hasLayer(x.layer) && x.layer.options.opacity > 0).length;
+    return f.live && layerReady(f.layer) && RV.any() ? 1 : 0; },
   onScreen: () => (RV.ok && RV.any()) || [...visible, ...leaving].some((l) => map.hasLayer(l) && layerReady(l) && l.options.opacity > 0) };
 // ---- frame display: preload a few frames ahead, fade the new frame in on top of the old one
 // (which stays fully visible underneath, so the radar never dims or flashes), then hide the old one.
@@ -775,21 +778,25 @@ function cut(l) {                         // hide instantly, without the fade
 let leaving = new Set(), presentGen = 0;
 const layerReady = (l) => l._ok !== false && (!l._tiles || !l._loading);
 function present(layers) {
+  const gen = ++presentGen, start = Date.now();
   layers.forEach((x) => { x.l.setOpacity(x.op); if (x.l.bringToFront) x.l.bringToFront(); });
   const now = layers.map((x) => x.l);
-  visible.forEach((l) => { if (!now.includes(l)) leaving.add(l); });
+  visible.forEach((l) => { if (!now.includes(l)) { leaving.add(l); l._left = gen; } });   // _left: which frame replaced it
   now.forEach((l) => leaving.delete(l));
   visible = new Set(now);
-  const gen = ++presentGen, start = Date.now();
   const ms = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--fade')) || 0;
   const f = frames[frame];
   const check = () => {
-    if (gen !== presentGen) return;                  // a newer frame took over; it will clear up
+    if (gen !== presentGen) return;                  // a newer frame took over before this one came in; it will clear up
     const ready = now.every(layerReady) && (!(f && f.built && f.vals && RV.ok) || RV.showing(f));
     if (!ready && Date.now() - start < 4000) { setTimeout(check, 50); return; }
-    setTimeout(() => { if (gen !== presentGen) return;
-      leaving.forEach((l) => { if (!visible.has(l)) { cut(l); if (l._prune) { map.removeLayer(l); l._prune = false; } } }); leaving.clear();
-      if (!(f && f.built && f.vals)) RV.show(null, 0); }, ms + 40);
+    // this frame is in: whatever it replaced can go once it has faded in, even if a newer frame has taken
+    // over meanwhile. (While playing, the next frame always comes before the fade ends, so waiting for "no
+    // newer frame" left the live radar on under the whole forecast, and the forecast under the live loop.)
+    setTimeout(() => {
+      leaving.forEach((l) => { if (!visible.has(l) && (l._left || 0) <= gen) { cut(l); leaving.delete(l); if (l._prune) { map.removeLayer(l); l._prune = false; } } });
+      const c = frames[frame];
+      if (!(f && f.built && f.vals) && !(c && c.built && c.vals)) RV.show(null, 0); }, ms + 40);   // live radar in: hide the forecast
   };
   check();
 }

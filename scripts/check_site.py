@@ -110,9 +110,11 @@ def run(p, name, opts):
         """Play the loop and count screen refreshes with no radar drawn."""
         if text("#pi").strip() == "▶":
             js("() => document.querySelector('#play').click()")
-        r = js(f"""() => new Promise((done) => {{ let n = 0, blank = 0, run = 0, worst = 0; const t0 = performance.now();
-            const tick = () => {{ n++; if (!squall.onScreen()) {{ blank++; run++; worst = Math.max(worst, run); }} else run = 0;
-              if (performance.now() - t0 < {seconds * 1000}) requestAnimationFrame(tick); else done({{ refreshes: n, blank, longest_blank: worst }}); }};
+        r = js(f"""() => new Promise((done) => {{ let n = 0, blank = 0, run = 0, worst = 0, st = 0, stWorst = 0; const t0 = performance.now();
+            const tick = () => {{ n++; const now = performance.now(); if (!squall.onScreen()) {{ blank++; run++; worst = Math.max(worst, run); }} else run = 0;
+              // an old frame left on screen under the current one (live radar under the forecast, or the reverse)
+              if (squall.stale && squall.stale()) {{ if (!st) st = now; stWorst = Math.max(stWorst, now - st); }} else st = 0;
+              if (now - t0 < {seconds * 1000}) requestAnimationFrame(tick); else done({{ refreshes: n, blank, longest_blank: worst, longest_stale_ms: Math.round(stWorst) }}); }};
             requestAnimationFrame(tick); }})""")
         if text("#pi").strip() != "▶":
             js("() => document.querySelector('#play').click()")
@@ -155,7 +157,9 @@ def run(p, name, opts):
     shot("6hr-future")
     test("6 hr: radar colour key shown", lambda: (visible("#model .rkey"), text("#model")))
     flicker("6hr")
-    test("6 hr: playback never blanks the radar", lambda: (play_blank("6hr_play")["blank"] == 0, log["flicker"]["6hr_play"]))
+    test("6 hr: playback never blanks the radar", lambda: (play_blank("6hr_play", 16)["blank"] == 0, log["flicker"]["6hr_play"]))
+    test("6 hr: playback leaves no old radar behind (live under forecast or the reverse)",
+         lambda: (log["flicker"]["6hr_play"].get("longest_stale_ms", 0) < 1000, log["flicker"]["6hr_play"]))
     # live radar zoomed in over the strongest echo on screen
     scrub_to(0.05); page.wait_for_timeout(4000)
     img = np.asarray(Image.open(io.BytesIO(page.screenshot())).convert("RGB")).astype(np.int16)
