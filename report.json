@@ -1,0 +1,703 @@
+{
+  "site": "https://kramem12.github.io/Squall/",
+  "when": "2026-12-12 13:55:11 UTC",
+  "runs": {
+    "iphone": {
+      "tests": [
+        {
+          "test": "page loaded without script errors",
+          "ok": true,
+          "detail": "[]"
+        },
+        {
+          "test": "forecast panel filled in",
+          "ok": true,
+          "detail": "34\u00b0 Detroit, MI"
+        },
+        {
+          "test": "location button shows 'on you' after locating",
+          "ok": true,
+          "detail": "here"
+        },
+        {
+          "test": "6 hr: timeline ends",
+          "ok": true,
+          "detail": "\u221250 min \u2026 +6 hr"
+        },
+        {
+          "test": "6 hr: has 5-minute frames (60+)",
+          "ok": true,
+          "detail": "84 frames"
+        },
+        {
+          "test": "6 hr: future frame shows a time",
+          "ok": true,
+          "detail": "Sat 2:20 PMest."
+        },
+        {
+          "test": "6 hr: radar colour key shown",
+          "ok": true,
+          "detail": "RainheavySnowIce"
+        },
+        {
+          "test": "6 hr: playback never blanks the radar",
+          "ok": true,
+          "detail": "{'refreshes': 41, 'blank': 0, 'longest_blank': 0, 'longest_stale_ms': 0}"
+        },
+        {
+          "test": "6 hr: playback leaves no old radar behind (live under forecast or the reverse)",
+          "ok": true,
+          "detail": "{'refreshes': 41, 'blank': 0, 'longest_blank': 0, 'longest_stale_ms': 0}"
+        },
+        {
+          "test": "6 hr: dragging the slider never blanks the radar",
+          "ok": true,
+          "detail": "drag {'refreshes': 21, 'blank': 0, 'longest_blank': 0, 'slider_moves': 30} fling {'refreshes': 28, 'blank': 0, 'longest_blank': 0, 'slider_moves': 35}"
+        },
+        {
+          "test": "7 days: frames loaded (150+ with 15-minute steps)",
+          "ok": true,
+          "detail": "307 frames"
+        },
+        {
+          "test": "7 days: key has rain, snow and ice",
+          "ok": true,
+          "detail": "RainheavySnowIce"
+        },
+        {
+          "test": "7 days: some frames marked 'est.'",
+          "ok": true,
+          "detail": "['Sat 12:15 PM', 'Sat 4:15 PM', 'Sat 11:45 PMest.', 'Sun 7:30 AMest.', 'Sun 10:45 PMest.', 'Wed 6:00 PMest.']"
+        },
+        {
+          "test": "7 days: playback never blanks the radar",
+          "ok": true,
+          "detail": "{'refreshes': 8, 'blank': 0, 'longest_blank': 0, 'longest_stale_ms': 0}"
+        },
+        {
+          "test": "7 days: radar drawn by the graphics chip (WebGL2)",
+          "ok": true,
+          "detail": "RV.ok=true"
+        },
+        {
+          "test": "7 days: dragging the slider never blanks the radar",
+          "ok": true,
+          "detail": "drag {'refreshes': 15, 'blank': 0, 'longest_blank': 0, 'slider_moves': 25} fling {'refreshes': 27, 'blank': 0, 'longest_blank': 0, 'slider_moves': 35}"
+        },
+        {
+          "test": "temperature on: key opens under its button",
+          "ok": true,
+          "detail": "\u00b0F100\u00b080\u00b060\u00b040\u00b020\u00b00\u00b0-20\u00b0"
+        },
+        {
+          "test": "temperature on: legend folds",
+          "ok": true,
+          "detail": "min"
+        },
+        {
+          "test": "rain on turns temperature off",
+          "ok": true,
+          "detail": "temp on=False rain on=True"
+        },
+        {
+          "test": "rain key open, temperature key closed",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "test": "opening the legend folds the rain key and shows the arrow tab",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "test": "arrow tab brings the key back and folds the legend",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "test": "wind button turns wind off",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "test": "wind button turns wind back on",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "test": "layers menu opens with a Done button",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "test": "metric units change the rain key to mm",
+          "ok": true,
+          "detail": "RainSnowmm1781025125"
+        },
+        {
+          "test": "Done closes the layers menu",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "test": "long-press / right-click picks a new spot",
+          "ok": true,
+          "detail": "Detroit, MI -> Ortonville, MI"
+        },
+        {
+          "test": "star saves the place",
+          "ok": true,
+          "detail": "Saved placesOrtonville, MI"
+        },
+        {
+          "test": "forecast panel opens with the 10-day outlook chart and graphs",
+          "ok": true,
+          "detail": "outlook=1 highs=9 graphs=3"
+        },
+        {
+          "test": "data: no build errors",
+          "ok": true,
+          "detail": "[]"
+        },
+        {
+          "test": "data: 7-day frames 15 min apart at first",
+          "ok": true,
+          "detail": "[15, 60]"
+        },
+        {
+          "test": "data: 6-hour frames every 5 minutes",
+          "ok": true,
+          "detail": "[5]"
+        },
+        {
+          "test": "data: maps are fresh (under 4 h old)",
+          "ok": true,
+          "detail": "2026-12-12 13:46 UTC"
+        }
+      ],
+      "console_errors": [
+        "error: Failed to load resource: the server responded with a status of 429 (Too Many Requests)",
+        "error: Failed to load resource: the server responded with a status of 429 (Too Many Requests)",
+        "error: Failed to load resource: the server responded with a status of 429 (Too Many Requests)"
+      ],
+      "page_errors": [],
+      "failed_requests": [
+        "429 https://api.open-meteo.com/v1/forecast?latitude=42.330&longitude=-83.050&timezone=auto&temperature_unit=fahrenheit&precipitation_unit=inch&daily=temperature_2m_max,temperature_2m_min,precipitation_sum&models=ukmo_seamless&forecast_days=16",
+        "429 https://api.open-meteo.com/v1/forecast?latitude=42.330&longitude=-83.050&timezone=auto&temperature_unit=celsius&precipitation_unit=mm&daily=temperature_2m_max,temperature_2m_min,precipitation_sum&models=ukmo_seamless&forecast_days=16",
+        "429 https://api.open-meteo.com/v1/forecast?latitude=42.844&longitude=-83.375&timezone=auto&temperature_unit=fahrenheit&precipitation_unit=inch&daily=temperature_2m_max,temperature_2m_min,precipitation_sum&models=gfs_seamless&forecast_days=16"
+      ],
+      "steps": [
+        "iphone-00-start.png",
+        "iphone-01-6hr-future.png",
+        "iphone-02-6hr-past-region.png",
+        "iphone-03-6hr-past-zoom10.png",
+        "iphone-04-7day-hrrr.png",
+        "iphone-05-7day-ecmwf.png",
+        "iphone-06-7day-zoom9.png",
+        "iphone-07-7day-zoom11.png",
+        "zoom target 563,577",
+        "iphone-09-7day-wide-hrrr.png",
+        "iphone-10-7day-wide-ecmwf.png",
+        "iphone-11-temps-on.png",
+        "iphone-12-rain-totals-7day.png",
+        "iphone-13-legend-open.png",
+        "iphone-14-layers-panel.png",
+        "iphone-15-forecast-sheet.png"
+      ],
+      "flicker": {
+        "6hr_drops": [],
+        "6hr": {
+          "samples": 5,
+          "mean_radar": 0.0374,
+          "worst_drop": 0.049,
+          "flash_like": 0
+        },
+        "6hr_play": {
+          "refreshes": 41,
+          "blank": 0,
+          "longest_blank": 0,
+          "longest_stale_ms": 0
+        },
+        "6hr_drag": {
+          "refreshes": 21,
+          "blank": 0,
+          "longest_blank": 0,
+          "slider_moves": 30
+        },
+        "6hr_fling": {
+          "refreshes": 28,
+          "blank": 0,
+          "longest_blank": 0,
+          "slider_moves": 35
+        },
+        "7day_drops": [
+          "Tue 6:00 PMest. -> Wed 2:00 AMest.: -61%"
+        ],
+        "7day": {
+          "samples": 2,
+          "mean_radar": 0.0338,
+          "worst_drop": 0.614,
+          "flash_like": 1
+        },
+        "7day_play": {
+          "refreshes": 8,
+          "blank": 0,
+          "longest_blank": 0,
+          "longest_stale_ms": 0
+        },
+        "7day_drag": {
+          "refreshes": 15,
+          "blank": 0,
+          "longest_blank": 0,
+          "slider_moves": 25
+        },
+        "7day_fling": {
+          "refreshes": 27,
+          "blank": 0,
+          "longest_blank": 0,
+          "slider_moves": 35
+        }
+      },
+      "radar_download": {
+        "files": 824,
+        "kb": 49222.0
+      },
+      "probe": {
+        "tile": "200 image/png 13338",
+        "tile_c": "200 image/png 13954",
+        "wms": "200 image/png 16239",
+        "ramp": "200 image/png 1879",
+        "fronts": [
+          "12-12T06:00 A 75",
+          "12-12T09:00 A 50",
+          "12-12T12:00 A 65",
+          "12-12T18:00 F 31",
+          "12-13T00:00 F 33",
+          "12-13T06:00 F 29",
+          "12-13T12:00 F 37",
+          "12-14T00:00 F 24",
+          "12-14T12:00 F 19"
+        ],
+        "live": {
+          "lut": 255,
+          "rampW": "palette",
+          "colours": {
+            "30": "#6376a8",
+            "40": "#4568a6",
+            "60": "#43d67e",
+            "80": "#0b840e",
+            "100": "#ffe200",
+            "120": "#f80000"
+          },
+          "type": true,
+          "parents": 111
+        },
+        "cal": {
+          "today": {
+            "pc": 15,
+            "members": 103,
+            "cc": true
+          },
+          "snowSplit": 34,
+          "models": [
+            "ecmwf_ifs025",
+            "gfs_seamless",
+            "icon_seamless",
+            "gem_seamless",
+            "ukmo_seamless",
+            "jma_seamless"
+          ],
+          "ensembles": [
+            "gfs05",
+            "gem_global",
+            "ecmwf_ifs025",
+            "seasonal"
+          ],
+          "normals": true,
+          "members": [
+            31,
+            21,
+            51,
+            51
+          ],
+          "clouds": 3
+        },
+        "outlook": {
+          "models": 6,
+          "aligned": 10
+        }
+      },
+      "manifest": {
+        "generated": "2026-12-12 13:46 UTC",
+        "runs": {
+          "hrrr": "2026-12-12T06:00:00+00:00",
+          "ecmwf": "2026-12-12T00:00:00+00:00",
+          "now": "2026-12-12T12:00:00+00:00"
+        },
+        "errors": [],
+        "frames": 308,
+        "est_frames": 198,
+        "frame_gaps_min": [
+          15,
+          60
+        ],
+        "now_frames": 76,
+        "now_gaps_min": [
+          5
+        ],
+        "wx_grids": 77
+      }
+    },
+    "desktop": {
+      "tests": [
+        {
+          "test": "page loaded without script errors",
+          "ok": true,
+          "detail": "[]"
+        },
+        {
+          "test": "forecast panel filled in",
+          "ok": true,
+          "detail": "34\u00b0 Detroit, MI"
+        },
+        {
+          "test": "location button shows 'on you' after locating",
+          "ok": true,
+          "detail": "here"
+        },
+        {
+          "test": "6 hr: timeline ends",
+          "ok": true,
+          "detail": "\u221250 min \u2026 +6 hr"
+        },
+        {
+          "test": "6 hr: has 5-minute frames (60+)",
+          "ok": true,
+          "detail": "84 frames"
+        },
+        {
+          "test": "6 hr: future frame shows a time",
+          "ok": true,
+          "detail": "+5 h 20 m \u00b7 Sat 2:20 PMest."
+        },
+        {
+          "test": "6 hr: radar colour key shown",
+          "ok": true,
+          "detail": "RainheavySnowIce"
+        },
+        {
+          "test": "6 hr: playback never blanks the radar",
+          "ok": true,
+          "detail": "{'refreshes': 35, 'blank': 0, 'longest_blank': 0, 'longest_stale_ms': 0}"
+        },
+        {
+          "test": "6 hr: playback leaves no old radar behind (live under forecast or the reverse)",
+          "ok": true,
+          "detail": "{'refreshes': 35, 'blank': 0, 'longest_blank': 0, 'longest_stale_ms': 0}"
+        },
+        {
+          "test": "6 hr: dragging the slider never blanks the radar",
+          "ok": true,
+          "detail": "drag {'refreshes': 12, 'blank': 0, 'longest_blank': 0, 'slider_moves': 23} fling {'refreshes': 16, 'blank': 0, 'longest_blank': 0, 'slider_moves': 24}"
+        },
+        {
+          "test": "7 days: frames loaded (150+ with 15-minute steps)",
+          "ok": true,
+          "detail": "307 frames"
+        },
+        {
+          "test": "7 days: key has rain, snow and ice",
+          "ok": true,
+          "detail": "RainheavySnowIce"
+        },
+        {
+          "test": "7 days: some frames marked 'est.'",
+          "ok": true,
+          "detail": "['+3 h \u00b7 Sat 12:15 PM', '+7 h \u00b7 Sat 4:15 PM', '+15 h \u00b7 Sat 11:45 PMest.', '+23 h \u00b7 Sun 7:30 AMest.', '+38 h \u00b7 Sun 10:45 PMest.', '+4.4 d \u00b7 Wed 6:00 PMest.']"
+        },
+        {
+          "test": "7 days: playback never blanks the radar",
+          "ok": true,
+          "detail": "{'refreshes': 9, 'blank': 0, 'longest_blank': 0, 'longest_stale_ms': 0}"
+        },
+        {
+          "test": "7 days: radar drawn by the graphics chip (WebGL2)",
+          "ok": true,
+          "detail": "RV.ok=true"
+        },
+        {
+          "test": "7 days: dragging the slider never blanks the radar",
+          "ok": true,
+          "detail": "drag {'refreshes': 11, 'blank': 0, 'longest_blank': 0, 'slider_moves': 19} fling {'refreshes': 16, 'blank': 0, 'longest_blank': 0, 'slider_moves': 22}"
+        },
+        {
+          "test": "temperature on: key opens under its button",
+          "ok": true,
+          "detail": "\u00b0F100\u00b080\u00b060\u00b040\u00b020\u00b00\u00b0-20\u00b0"
+        },
+        {
+          "test": "temperature on: legend folds",
+          "ok": true,
+          "detail": "min"
+        },
+        {
+          "test": "rain on turns temperature off",
+          "ok": true,
+          "detail": "temp on=False rain on=True"
+        },
+        {
+          "test": "rain key open, temperature key closed",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "test": "opening the legend folds the rain key and shows the arrow tab",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "test": "arrow tab brings the key back and folds the legend",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "test": "wind button turns wind off",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "test": "wind button turns wind back on",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "test": "layers menu opens with a Done button",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "test": "metric units change the rain key to mm",
+          "ok": true,
+          "detail": "RainSnowmm1781025125"
+        },
+        {
+          "test": "Done closes the layers menu",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "test": "long-press / right-click picks a new spot",
+          "ok": true,
+          "detail": "Detroit, MI -> Morrice, MI"
+        },
+        {
+          "test": "star saves the place",
+          "ok": true,
+          "detail": "Saved placesMorrice, MI"
+        },
+        {
+          "test": "forecast panel opens with the 10-day outlook chart and graphs",
+          "ok": true,
+          "detail": "outlook=1 highs=10 graphs=3"
+        },
+        {
+          "test": "data: no build errors",
+          "ok": true,
+          "detail": "[]"
+        },
+        {
+          "test": "data: 7-day frames 15 min apart at first",
+          "ok": true,
+          "detail": "[15, 60]"
+        },
+        {
+          "test": "data: 6-hour frames every 5 minutes",
+          "ok": true,
+          "detail": "[5]"
+        },
+        {
+          "test": "data: maps are fresh (under 4 h old)",
+          "ok": true,
+          "detail": "2026-12-12 13:46 UTC"
+        }
+      ],
+      "console_errors": [
+        "error: Failed to load resource: the server responded with a status of 429 (Too Many Requests)",
+        "error: Failed to load resource: the server responded with a status of 429 (Too Many Requests)",
+        "error: Failed to load resource: the server responded with a status of 429 (Too Many Requests)",
+        "error: Failed to load resource: the server responded with a status of 429 (Too Many Requests)",
+        "error: Failed to load resource: the server responded with a status of 429 (Too Many Requests)",
+        "error: Failed to load resource: the server responded with a status of 429 (Too Many Requests)"
+      ],
+      "page_errors": [],
+      "failed_requests": [
+        "429 https://api.open-meteo.com/v1/forecast?latitude=42.330&longitude=-83.050&timezone=auto&temperature_unit=celsius&precipitation_unit=mm&hourly=cloud_cover&forecast_days=16",
+        "429 https://api.open-meteo.com/v1/forecast?latitude=42.876&longitude=-84.205&timezone=auto&temperature_unit=fahrenheit&precipitation_unit=inch&daily=temperature_2m_max,temperature_2m_min,precipitation_sum&models=ukmo_seamless&forecast_days=16",
+        "429 https://ensemble-api.open-meteo.com/v1/ensemble?latitude=42.876&longitude=-84.205&timezone=auto&temperature_unit=fahrenheit&precipitation_unit=inch&daily=temperature_2m_max,temperature_2m_min,precipitation_sum&models=gfs05&forecast_days=35",
+        "429 https://ensemble-api.open-meteo.com/v1/ensemble?latitude=42.876&longitude=-84.205&timezone=auto&precipitation_unit=mm&models=gfs05&forecast_days=35&daily=snowfall_sum,precipitation_sum",
+        "429 https://api.open-meteo.com/v1/forecast?latitude=42.876&longitude=-84.205&timezone=auto&temperature_unit=fahrenheit&precipitation_unit=inch&daily=temperature_2m_max,temperature_2m_min,precipitation_sum&models=jma_seamless&forecast_days=16",
+        "429 https://api.open-meteo.com/v1/forecast?latitude=42.876&longitude=-84.205&timezone=auto&temperature_unit=fahrenheit&precipitation_unit=inch&hourly=cloud_cover&forecast_days=16"
+      ],
+      "steps": [
+        "desktop-00-start.png",
+        "desktop-01-6hr-future.png",
+        "desktop-02-6hr-past-region.png",
+        "desktop-03-6hr-past-zoom10.png",
+        "desktop-04-7day-hrrr.png",
+        "desktop-05-7day-ecmwf.png",
+        "desktop-06-7day-zoom9.png",
+        "desktop-07-7day-zoom11.png",
+        "zoom target 437,421",
+        "desktop-09-7day-wide-hrrr.png",
+        "desktop-10-7day-wide-ecmwf.png",
+        "desktop-11-temps-on.png",
+        "desktop-12-rain-totals-7day.png",
+        "desktop-13-legend-open.png",
+        "desktop-14-layers-panel.png",
+        "desktop-15-forecast-sheet.png"
+      ],
+      "flicker": {
+        "6hr_drops": [],
+        "6hr": {
+          "samples": 4,
+          "mean_radar": 0.0201,
+          "worst_drop": 0.129,
+          "flash_like": 0
+        },
+        "6hr_play": {
+          "refreshes": 35,
+          "blank": 0,
+          "longest_blank": 0,
+          "longest_stale_ms": 0
+        },
+        "6hr_drag": {
+          "refreshes": 12,
+          "blank": 0,
+          "longest_blank": 0,
+          "slider_moves": 23
+        },
+        "6hr_fling": {
+          "refreshes": 16,
+          "blank": 0,
+          "longest_blank": 0,
+          "slider_moves": 24
+        },
+        "7day_drops": [
+          "+3.4 d \u00b7 Tue 7:00 PM -> +3.8 d \u00b7 Wed 3:00 AMest.: -42%"
+        ],
+        "7day": {
+          "samples": 2,
+          "mean_radar": 0.1132,
+          "worst_drop": 0.422,
+          "flash_like": 0
+        },
+        "7day_play": {
+          "refreshes": 9,
+          "blank": 0,
+          "longest_blank": 0,
+          "longest_stale_ms": 0
+        },
+        "7day_drag": {
+          "refreshes": 11,
+          "blank": 0,
+          "longest_blank": 0,
+          "slider_moves": 19
+        },
+        "7day_fling": {
+          "refreshes": 16,
+          "blank": 0,
+          "longest_blank": 0,
+          "slider_moves": 22
+        }
+      },
+      "radar_download": {
+        "files": 787,
+        "kb": 46510.1
+      },
+      "probe": {
+        "tile": "200 image/png 13000",
+        "tile_c": "200 image/png 14989",
+        "wms": "200 image/png 12450",
+        "ramp": "200 image/png 1879",
+        "fronts": [
+          "12-12T06:00 A 75",
+          "12-12T09:00 A 50",
+          "12-12T12:00 A 65",
+          "12-12T18:00 F 31",
+          "12-13T00:00 F 33",
+          "12-13T06:00 F 29",
+          "12-13T12:00 F 37",
+          "12-14T00:00 F 24",
+          "12-14T12:00 F 19"
+        ],
+        "live": {
+          "lut": 255,
+          "rampW": "palette",
+          "colours": {
+            "30": "#6376a8",
+            "40": "#4568a6",
+            "60": "#43d67e",
+            "80": "#0b840e",
+            "100": "#ffe200",
+            "120": "#f80000"
+          },
+          "type": true,
+          "parents": 160
+        },
+        "cal": {
+          "today": {
+            "pc": 34,
+            "members": 103,
+            "cc": true
+          },
+          "snowSplit": 34,
+          "models": [
+            "ecmwf_ifs025",
+            "gfs_seamless",
+            "icon_seamless",
+            "gem_seamless",
+            "ukmo_seamless"
+          ],
+          "ensembles": [
+            "gfs05",
+            "gem_global",
+            "ecmwf_ifs025",
+            "seasonal"
+          ],
+          "normals": true,
+          "members": [
+            31,
+            21,
+            51,
+            51
+          ],
+          "clouds": 2
+        },
+        "outlook": {
+          "models": 6,
+          "aligned": 10
+        }
+      },
+      "manifest": {
+        "generated": "2026-12-12 13:46 UTC",
+        "runs": {
+          "hrrr": "2026-12-12T06:00:00+00:00",
+          "ecmwf": "2026-12-12T00:00:00+00:00",
+          "now": "2026-12-12T12:00:00+00:00"
+        },
+        "errors": [],
+        "frames": 308,
+        "est_frames": 198,
+        "frame_gaps_min": [
+          15,
+          60
+        ],
+        "now_frames": 76,
+        "now_gaps_min": [
+          5
+        ],
+        "wx_grids": 77
+      }
+    }
+  }
+}
