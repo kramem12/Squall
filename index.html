@@ -230,6 +230,7 @@ input[type=range]{width:140px;accent-color:var(--blue)}
   <div id="qLegR" class="qleg" aria-label="Rain totals color key"></div>
   <button id="qFront" class="qt" aria-label="Fronts on or off" title="Fronts"><svg viewBox="0 0 24 24"><path d="M3 17c4-1 7-4 9-7s5-5 9-6"/><path d="M7 15.6 6 12.2l3.3.6z" fill="currentColor"/><path d="M13 9.4l-.6-3.4 3.3.9z" fill="currentColor"/></svg></button>
   <button id="qTrk" class="qt" aria-label="Storm tracks on or off" title="Storm tracks"><svg viewBox="0 0 24 24"><circle cx="17" cy="7" r="3.2"/><path d="M4 20l1.6-1.6M8 16l1.6-1.6M12 12l1.4-1.4"/></svg></button>
+  <button id="qLtg" class="qt" aria-label="Lightning on or off" title="Lightning"><svg viewBox="0 0 24 24"><path d="M13.5 2.5 5 13.5h6l-1.5 8 8.5-11h-6z"/></svg></button>
   <button id="keytab" aria-label="Show the color key" title="Show the color key"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
   <button id="qFold" aria-label="Hide or show the layer buttons" title="Hide the layer buttons"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
 </div>
@@ -297,7 +298,7 @@ const IEM = 'https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/';
 
 const state = {
   layer: store.get('layer', 'radar'),
-  ov: Object.assign({ tracks: true, streams: true, arrows: false, temps: false, qpf: false, fronts: true, alerts: true, quakes: false }, store.get('ov', {})),
+  ov: Object.assign({ tracks: true, streams: true, arrows: false, temps: false, qpf: false, fronts: true, lightning: true, alerts: true, quakes: false }, store.get('ov', {})),
   windPrev: store.get('windPrev', { streams: true, arrows: false }),
   qpfDay: store.get('qpfDay', 11),
   tempStyle: store.get('tempStyle', 'numbers'),
@@ -761,6 +762,7 @@ window.squall = { map, RV,             // handles for the site check: is any rad
   live: () => { if (!LIVE.lut) return { lut: null, rampW: LIVE.rampW }; const inv = {}; LIVE.lut.forEach((v, k) => { if ([30, 40, 60, 80, 100, 120].includes(v)) inv[v] = '#' + k.toString(16).padStart(6, '0'); });
     return { lut: LIVE.lut.size, rampW: LIVE.rampW, colours: inv, type: !!LIVE.type, parents: LIVE.parents.size }; },
   cal: () => calStatus, calLoad: () => loadCal30(true), outlook: () => outStatus,
+  lightning: () => ({ n: LTG.n, err: LTG.err, ageMin: LTG.ref ? Math.round((Date.now() / 1000 - LTG.ref) / 60) : null, drawn: LTG.drawn, on: !!state.ov.lightning }),
   stale: () => { const f = frames[frame]; if (!f) return 0;      // forecast showing with live radar still on, or the reverse
     if (f.built) return allFrames.filter((x) => x.live && map.hasLayer(x.layer) && x.layer.options.opacity > 0).length;
     return f.live && layerReady(f.layer) && RV.any() ? 1 : 0; },
@@ -826,7 +828,7 @@ function showFrame() {
     : `${f.label} · ${clock(f.t)}`;
   const slot = frames === MODEL || frames === NOWF;                 // views that can have estimated frames
   $('#ptime').innerHTML = `<span class="pt">${esc(main)}</span>${slot ? `<span class="est">${f.interp ? 'est.' : ''}</span>` : ''}`;
-  showWapi(); shownNow.push(...showBuilt()); present(shownNow); drawModel(); frontsFollow();
+  showWapi(); shownNow.push(...showBuilt()); present(shownNow); drawModel(); frontsFollow(); lightningFollow();
   if (frames === NOWF && f) { const k = f.built || (f.live && LIVE.lut) ? 'type' : 'nws'; if ($('#model').dataset.k !== k) { $('#model').dataset.k = k; $('#model').innerHTML = radarKey(k === 'type'); } }
   if (needGrid() && (frames === MODEL || (windGrid && windGrid.built && Math.abs(windGrid.t - Date.now() / 1000) > 5400))) gridFollowsSlider();
   const sc = $('#scrub'); if (sc && +sc.value !== frame) sc.value = frame;
@@ -1555,6 +1557,70 @@ function drawFronts() {
 }
 map.on('move zoomend resize', () => { if (frontSet) drawFronts(); });
 
+// ---------- lightning: flashes seen by the GOES-East/West Geostationary Lightning Mappers (NOAA) ----------
+// A scheduled job keeps the last hour in strikes.json on the repository's `lightning` branch (refreshed
+// every ~5 minutes). Drawn as small bolts, white when brand new, then yellow, orange and red up to 15
+// minutes old, for the 15 minutes before the slider's time: it plays along with the past radar.
+const LTG_URL = 'https://raw.githubusercontent.com/kramem12/Squall/lightning/strikes.json';
+const LTG_WIN = [[120, '#ffffff'], [300, '#ffe14d'], [600, '#ffa01c'], [900, '#ff4d4d']];   // [age under (s), colour]
+const LTG = { n: 0, lat: null, lon: null, t: null, ref: 0, at: 0, err: null, timer: 0, T: null, drawn: 0, credit: false };
+const ltgCv = paneCanvas('ltgPane', 396), lctx = ltgCv.getContext('2d');
+async function loadLightning() {
+  clearInterval(LTG.timer); LTG.timer = 0;
+  const on = !!state.ov.lightning;
+  if (on !== LTG.credit) { map.attributionControl[on ? 'addAttribution' : 'removeAttribution']('Lightning: NOAA GOES GLM'); LTG.credit = on; }
+  if (!on) { drawLightning(); legend(); return; }
+  const go = async () => {
+    if (document.hidden && LTG.n) return;
+    try {
+      const r = await fetch(`${LTG_URL}?m=${Math.floor(Date.now() / 60000)}`, { cache: 'no-store' });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const d = await r.json(), f = d.f, n = Math.floor(f.length / 3), q = d.q || 100;
+      const lat = new Float32Array(n), lon = new Float32Array(n), t = new Float64Array(n);
+      for (let i = 0, k = 0; i < n; i++, k += 3) { t[i] = d.t - f[k]; lat[i] = d.lat0 + f[k + 1] / q; lon[i] = d.lon0 + f[k + 2] / q; }
+      Object.assign(LTG, { n, lat, lon, t, ref: d.t, at: Date.now(), err: null });
+    } catch (e) { LTG.err = String(e && e.message || e); }
+    drawLightning(); legend();
+  };
+  LTG.timer = setInterval(go, 2 * 60000); await go();
+}
+const ltgTime = () => { const f = frames && frames[frame], now = Date.now() / 1000;   // the slider's moment (unix s)
+  return !f ? now : f.time ? f.time : typeof f.t === 'number' ? now + f.t * 60 : now; };
+function lightningFollow() {
+  if (!state.ov.lightning || !LTG.n) return; const T = ltgTime();
+  if (T > Date.now() / 1000 + 120 && !LTG.drawn) { LTG.T = T; return; }      // forecast frames: already blank
+  if (Math.abs(T - (LTG.T || 0)) >= 1) drawLightning();
+}
+const ltgSprites = new Map();
+function ltgSprite(col, h) {                     // a small bolt with a dark edge, drawn once per colour and size
+  const key = col + h; if (ltgSprites.has(key)) return ltgSprites.get(key);
+  const dpr = Math.min(2, devicePixelRatio || 1), w = Math.ceil(h * 0.62) + 2, c = document.createElement('canvas');
+  c.width = Math.ceil(w * dpr); c.height = Math.ceil((h + 2) * dpr); const x = c.getContext('2d'); x.scale(dpr, dpr);
+  const k = h / 20, P = [[7, 0], [0, 11.5], [4.6, 11.5], [3, 20], [11, 7.6], [6.3, 7.6], [9.6, 0]];   // the bolt, 11.6 x 20
+  x.translate(1, 1); x.beginPath(); P.forEach(([a, b], i) => i ? x.lineTo(a * k * 0.88, b * k) : x.moveTo(a * k * 0.88, b * k)); x.closePath();
+  x.lineJoin = 'round'; x.lineWidth = Math.max(1.2, h / 9); x.strokeStyle = 'rgba(0,0,0,.75)'; x.stroke(); x.fillStyle = col; x.fill();
+  const out = { c, w, h: h + 2 }; ltgSprites.set(key, out); return out;
+}
+function drawLightning() {
+  fitCanvas(ltgCv, lctx); lctx.clearRect(0, 0, ltgCv.width, ltgCv.height); LTG.drawn = 0;
+  const T = LTG.T = ltgTime();
+  if (!state.ov.lightning || !LTG.n || T > Date.now() / 1000 + 120) return;   // forecast times: no lightning to show
+  const z = map.getZoom(), h = z <= 4 ? 8 : z <= 6 ? 10 : z <= 8 ? 13 : 16;
+  const b = map.getBounds().pad(0.05), s = b.getSouth(), n = b.getNorth(), w = b.getWest(), e = b.getEast();
+  const groups = LTG_WIN.map(() => []), last = LTG_WIN[LTG_WIN.length - 1][0];
+  for (let i = 0; i < LTG.n; i++) {
+    const age = T - LTG.t[i]; if (age < -60 || age >= last) continue;
+    const la = LTG.lat[i], lo = LTG.lon[i]; if (la < s || la > n || lo < w || lo > e) continue;
+    let g = 0; while (age >= LTG_WIN[g][0]) g++; groups[g].push(i);
+  }
+  for (let g = groups.length - 1; g >= 0; g--) {      // oldest first, so the newest bolts end up on top
+    const sp = ltgSprite(LTG_WIN[g][1], h);
+    groups[g].forEach((i) => { const p = map.latLngToContainerPoint([LTG.lat[i], LTG.lon[i]]); lctx.drawImage(sp.c, p.x - sp.w / 2, p.y - sp.h / 2, sp.w, sp.h); });
+    LTG.drawn += groups[g].length;
+  }
+}
+map.on('move zoomend resize', () => { if (state.ov.lightning && LTG.n) drawLightning(); });
+
 // ---------- NWS warnings (semi-transparent so overlaps stay visible) ----------
 const ACOL = { 'Tornado Warning': '#ff1a1a', 'Tornado Watch': '#ffff00', 'Severe Thunderstorm Warning': '#ffa500', 'Severe Thunderstorm Watch': '#db7093',
   'Flash Flood Warning': '#00e600', 'Flood Warning': '#00b300', 'Flood Advisory': '#00ff7f', 'Winter Storm Warning': '#ff69b4', 'Winter Weather Advisory': '#7b68ee',
@@ -1645,6 +1711,8 @@ function legend() {
     if (frontSet) [['#2f7bff', 'Cold front'], ['#ff3b3b', 'Warm front'], ['#b05cff', 'Occluded front'], ['#d9a03f', 'Trough']].forEach((r) => rows.push(r));
     else if (frontSets.length) rows.push(['transparent', `Fronts: forecast only to ${new Date(frontSets[frontSets.length - 1].t * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric' })}`]);
   }
+  if (state.ov.lightning) rows.push(LTG.err && !LTG.n ? ['transparent', 'Lightning: unavailable right now']
+    : ['linear-gradient(90deg,#ffffff,#ffe14d 35%,#ffa01c 68%,#ff4d4d)', 'Lightning: newest → 15 min old']);
   if (state.ov.alerts) [...new Set(alertFeats.filter((f) => state.wcat.includes(wcat(f.properties.event))).map((f) => f.properties.event))].slice(0, 5).forEach((e) => rows.push([acol(e), e]));
   el.style.display = rows.length ? 'block' : 'none';
   el.innerHTML = `<div style="font-weight:700;color:#fff">Legend ${el.classList.contains('min') ? '▸' : '▾'}</div>` + rows.map(([c, n]) => `<div><b style="background:${c}"></b>${esc(n)}</div>`).join('');
@@ -1677,6 +1745,7 @@ const LYRS = [['radar', 'Radar'], ['sat', 'Satellite (clouds)'], ['none', 'None'
 const OVS = [['tracks', 'Storm tracks', 'Cell paths, threat analysis, arrival times'], ['streams', 'Windstreams', 'Animated wind flow'],
   ['arrows', 'Wind speed arrows', 'Speed and direction across the map'], ['temps', 'Temperatures', 'Current temperature across the map'],
   ['qpf', 'Rain totals', 'NWS forecast; in the 7-day view, a running total to the slider time'], ['fronts', 'Fronts', 'WPC analyses and forecasts (to about 2½ days); follow the slider'],
+  ['lightning', 'Lightning', 'GOES satellites (NOAA), the 15 minutes before the slider time; follows the past radar'],
   ['alerts', 'Watches & warnings', 'NWS, refreshed every 2 min'], ['quakes', 'Earthquakes', 'Magnitude 2.5+, past day']];
 function renderPanel() {
   $('#lyr').innerHTML = LYRS.map(([k, n]) => `<button class="chip${state.layer === k ? ' on' : ''}" data-l="${k}">${n}</button>`).join('');
@@ -1769,6 +1838,7 @@ function quickState() {
     : '<g id="drop"><path d="M7 2.5c-1.5 2.1-2.8 3.7-2.8 5.3a2.8 2.8 0 0 0 5.6 0c0-1.6-1.3-3.2-2.8-5.3z"/></g><use href="#drop" x="10"/><use href="#drop" x="5" y="10.5"/>';
   $('#qTrk').classList.toggle('on', state.ov.tracks);
   $('#qFront').classList.toggle('on', state.ov.fronts);
+  $('#qLtg').classList.toggle('on', state.ov.lightning);
   $('#quick').classList.toggle('folded', !!store.get('quickFolded', false));
 }
 $('#keytab').onclick = () => {          // reopen the key, fold the legend
@@ -1790,12 +1860,14 @@ $('#qRain').onclick = () => { legend.keyHidden = false; state.ov.qpf = !state.ov
 $('#qFront').onclick = () => { state.ov.fronts = !state.ov.fronts; save(); renderPanel(); applyOverlay('fronts'); quickState(); toast(state.ov.fronts ? 'Fronts on' : 'Fronts off'); };
 // fold the on/off buttons up out of the way (the menu and location buttons stay)
 $('#qFold').onclick = () => { store.set('quickFolded', !store.get('quickFolded', false)); quickState(); };
+$('#qLtg').onclick = () => { state.ov.lightning = !state.ov.lightning; save(); renderPanel(); applyOverlay('lightning'); quickState(); toast(state.ov.lightning ? 'Lightning on: the last 15 minutes' : 'Lightning off'); };
 $('#qTrk').onclick = () => { state.ov.tracks = !state.ov.tracks; save(); renderPanel(); applyOverlay('tracks'); quickState(); toast(state.ov.tracks ? 'Storm tracks on' : 'Storm tracks off'); };
 function applyOverlay(k) {
   if (k === 'tracks') loadTracks();
   if (k === 'streams' || k === 'arrows' || k === 'temps') { if (!state.ov.streams) { cancelAnimationFrame(raf); raf = 0; ctx.clearRect(0, 0, cvs.width, cvs.height); } if (!state.ov.arrows) arrowLayer.clearLayers(); if (!state.ov.temps) tempLayer.clearLayers(); loadWindGrid(true); }
   if (k === 'qpf') { loadQpf(); loadWindGrid(true); }
   if (k === 'fronts') loadFronts();
+  if (k === 'lightning') loadLightning();
   if (k === 'alerts') loadAlerts();
   if (k === 'quakes') loadQuakes();
 }
@@ -2389,13 +2461,13 @@ function toast(t) { const el = $('#toast'); el.textContent = t; el.style.display
 
 // ---------- start ----------
 setBase(); setLayer(); renderPanel(); snap(false);
-loadTracks(); loadFronts(); loadAlerts(); loadQuakes(); loadQpf();
+loadTracks(); loadFronts(); loadLightning(); loadAlerts(); loadQuakes(); loadQpf();
 choose(state.spot.lat, state.spot.lon, state.spot.name);
 locate(true);
 setTimeout(() => loadWindGrid(true), 400);
 refreshNow(); setInterval(refreshNow, 10 * 60000);
 loadBorders();
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { stamp = Date.now(); allFrames.forEach((f) => map.hasLayer(f.layer) && f.layer.redraw()); loadForecast(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { stamp = Date.now(); allFrames.forEach((f) => map.hasLayer(f.layer) && f.layer.redraw()); loadForecast(); if (state.ov.lightning) loadLightning(); } });
 }
 </script>
 </body>

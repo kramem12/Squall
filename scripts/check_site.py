@@ -145,6 +145,18 @@ def run(p, name, opts):
     test("forecast panel filled in", lambda: (text("#temp").strip() not in ("", "--"), text("#temp") + " " + text("#place")))
     test("location button shows 'on you' after locating", lambda: (has_class("#me", "here"), js("() => document.querySelector('#me').className")))
 
+    # ---- lightning (GOES GLM flashes from the `lightning` branch): data loaded, and drawn over the Gulf
+    page.wait_for_timeout(1500)
+    lt = js("() => window.squall && squall.lightning ? squall.lightning() : null") or {}
+    log["lightning"] = lt
+    test("lightning data loaded (and fresh)", lambda: (bool(lt) and not lt.get("err") and lt.get("ageMin") is not None and lt["ageMin"] <= 30, lt))
+    if lt.get("n"):
+        back = js("() => { const c = squall.map.getCenter(); return [c.lat, c.lng, squall.map.getZoom()]; }")
+        js("() => squall.map.setView([28.5, -88], 5, { animate: false })"); page.wait_for_timeout(2500)
+        log["lightning_gulf"] = js("() => squall.lightning()")
+        shot("lightning-gulf")
+        js(f"() => squall.map.setView([{back[0]}, {back[1]}], {back[2]}, {{ animate: false }})"); page.wait_for_timeout(1000)
+
     # ---- 6 hr view
     if not has_class('[data-pf="now"]', "on"):
         click('[data-pf="now"]'); page.wait_for_timeout(2000)
