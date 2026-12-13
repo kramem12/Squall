@@ -762,6 +762,7 @@ window.squall = { map, RV,             // handles for the site check: is any rad
   live: () => { if (!LIVE.lut) return { lut: null, rampW: LIVE.rampW }; const inv = {}; LIVE.lut.forEach((v, k) => { if ([30, 40, 60, 80, 100, 120].includes(v)) inv[v] = '#' + k.toString(16).padStart(6, '0'); });
     return { lut: LIVE.lut.size, rampW: LIVE.rampW, colours: inv, type: !!LIVE.type, parents: LIVE.parents.size }; },
   cal: () => calStatus, calLoad: () => loadCal30(true), outlook: () => outStatus,
+  toNow: () => { if (playing) $('#play').click(); frame = frames === NOWF ? NOW_I : 0; showFrame(); return frame; },
   lightning: () => ({ n: LTG.n, err: LTG.err, ageMin: LTG.ref ? Math.round((Date.now() / 1000 - LTG.ref) / 60) : null, drawn: LTG.drawn, on: !!state.ov.lightning }),
   stale: () => { const f = frames[frame]; if (!f) return 0;      // forecast showing with live radar still on, or the reverse
     if (f.built) return allFrames.filter((x) => x.live && map.hasLayer(x.layer) && x.layer.options.opacity > 0).length;

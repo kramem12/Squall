@@ -152,6 +152,19 @@ def run(p, name, opts):
     test("lightning data loaded (and fresh)", lambda: (bool(lt) and not lt.get("err") and lt.get("ageMin") is not None and lt["ageMin"] <= 30, lt))
     if lt.get("n"):
         back = js("() => { const c = squall.map.getCenter(); return [c.lat, c.lng, squall.map.getZoom()]; }")
+        js("() => squall.toNow && squall.toNow()")          # paused at Now (forecast frames show no lightning)
+        # the busiest 2-degree box of the last 15 minutes
+        spot = js("""() => fetch('https://raw.githubusercontent.com/kramem12/Squall/lightning/strikes.json?m=' + Math.floor(Date.now() / 60000)).then((r) => r.json()).then((d) => {
+            const c = new Map(), now = Date.now() / 1000; for (let i = 0; i < d.f.length; i += 3) { if (now - (d.t - d.f[i]) > 900) continue;
+              const la = d.lat0 + d.f[i + 1] / d.q, lo = d.lon0 + d.f[i + 2] / d.q, k = Math.floor(la / 2) + ',' + Math.floor(lo / 2); c.set(k, (c.get(k) || 0) + 1); }
+            let best = null, bn = 0; c.forEach((n, k) => { if (n > bn) { bn = n; best = k; } }); if (!best) return null;
+            const [a, b] = best.split(',').map(Number); return [a * 2 + 1, b * 2 + 1, bn]; })""")
+        log["lightning_spot"] = spot
+        if spot:
+            js(f"() => squall.map.setView([{spot[0]}, {spot[1]}], 7, {{ animate: false }})"); page.wait_for_timeout(2500)
+            log["lightning_zoom7"] = js("() => squall.lightning()")
+            shot("lightning-zoom7")
+            test("lightning drawn on the map at Now", lambda: ((log["lightning_zoom7"] or {}).get("drawn", 0) > 0, log["lightning_zoom7"]))
         js("() => squall.map.setView([28.5, -88], 5, { animate: false })"); page.wait_for_timeout(2500)
         log["lightning_gulf"] = js("() => squall.lightning()")
         shot("lightning-gulf")
