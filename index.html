@@ -106,6 +106,8 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
 /* sheet */
 #sheet{position:fixed;left:0;right:0;bottom:0;height:calc(var(--low) + var(--sb));background:var(--panel);border-radius:18px 18px 0 0;z-index:600;display:flex;flex-direction:column;transition:height .28s cubic-bezier(.2,.8,.2,1);backdrop-filter:blur(10px)}
 #sheet.drag{transition:none}
+#sheet::after{content:'';position:absolute;left:0;right:0;top:100%;height:var(--gapB,0px);background:var(--panel);pointer-events:none}   /* Home Screen band, see fitViewport */
+#sheet.low #body{opacity:0;pointer-events:none}      /* collapsed: just the strip (and alert bar), nothing peeking below */
 #handle{padding:5px 0 3px;touch-action:none}
 #handle>i{display:block;width:34px;height:4px;border-radius:2px;background:#556;margin:0 auto 2px}
 #strip{display:flex;align-items:center;gap:8px;padding:0 8px 0 14px;height:34px}
@@ -115,7 +117,7 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
 #sub{color:#b8c0cc;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1 1 0;min-width:0}
 #star{width:34px;height:34px;font-size:18px;background:none;color:#ffd23f;flex:none}
 #abar{margin:2px 12px 0;border-radius:6px;padding:2px 8px;font-size:12.5px;font-weight:700;color:#111;display:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#body{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-bottom:calc(var(--sb) + 30px)}
+#body{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-bottom:calc(var(--sb) + 30px);transition:opacity .18s}
 h3{color:#8fa0b5;font-size:13px;margin:20px 16px 8px}
 #favs{display:flex;gap:8px;overflow-x:auto;padding:0 16px;scrollbar-width:none}
 #favs button{flex:none;padding:8px 12px;border-radius:16px;background:#1f2633;font-size:14px}
@@ -175,7 +177,7 @@ h3{color:#8fa0b5;font-size:13px;margin:20px 16px 8px}
 /* layers panel */
 #scrim{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:700;display:none}
 #scrim.open{display:block}
-#layers{position:fixed;left:0;right:0;bottom:0;max-height:78vh;max-height:78dvh;padding-top:0!important;overflow-y:auto;background:#10141c;border-radius:18px 18px 0 0;z-index:701;padding:16px 18px calc(var(--sb) + 22px);transform:translateY(105%);transition:transform .25s}
+#layers{position:fixed;left:0;right:0;bottom:calc(-1 * var(--gapB,0px));max-height:78vh;max-height:78dvh;padding-top:0!important;overflow-y:auto;background:#10141c;border-radius:18px 18px 0 0;z-index:701;padding:16px 18px calc(var(--sb) + 22px + var(--gapB,0px));transform:translateY(105%);transition:transform .25s}
 #layers.open{transform:none}
 #lhead{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;margin:0 -18px 6px;padding:10px 12px 10px 18px;background:#10141c;border-bottom:1px solid #1f2633}
 #lhead b{font-size:16px}
@@ -764,7 +766,7 @@ window.squall = { map, RV,             // handles for the site check: is any rad
   live: () => { if (!LIVE.lut) return { lut: null, rampW: LIVE.rampW }; const inv = {}; LIVE.lut.forEach((v, k) => { if ([30, 40, 60, 80, 100, 120].includes(v)) inv[v] = '#' + k.toString(16).padStart(6, '0'); });
     return { lut: LIVE.lut.size, rampW: LIVE.rampW, colours: inv, type: !!LIVE.type, parents: LIVE.parents.size }; },
   cal: () => calStatus, calLoad: () => loadCal30(true), outlook: () => outStatus,
-  toNow: () => { $('#nowb').click(); return frame; }, at: () => ({ frame, now: nowIndex(), n: frames.length }),
+  toNow: () => { $('#nowb').click(); return frame; }, viewport: () => fitViewport.info, at: () => ({ frame, now: nowIndex(), n: frames.length }),
   lightning: () => ({ n: LTG.n, err: LTG.err, ageMin: LTG.ref ? Math.round((Date.now() / 1000 - LTG.ref) / 60) : null, drawn: LTG.drawn, on: !!state.ov.lightning }),
   stale: () => { const f = frames[frame]; if (!f) return 0;      // forecast showing with live radar still on, or the reverse
     if (f.built) return allFrames.filter((x) => x.live && map.hasLayer(x.layer) && x.layer.options.opacity > 0).length;
@@ -2438,13 +2440,34 @@ const sheet = $('#sheet'), handle = $('#handle');
 const low = () => (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--low')) || 50) + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sb')) || 0) + ($('#abar').style.display === 'block' ? 22 : 0);   // a slim strip: temp, place and conditions on one line
 const high = () => Math.round(innerHeight * .78);
 let open = false, y0 = 0, h0 = 0, moved = false;
-const snap = (o) => { open = o; sheet.classList.remove('drag'); sheet.style.height = (o ? high() : low()) + 'px';
+const snap = (o) => { open = o; sheet.classList.remove('drag'); sheet.classList.toggle('low', !o); sheet.style.height = (o ? high() : low()) + 'px';
   document.documentElement.style.setProperty('--dockB', low() + 'px'); };
-handle.addEventListener('pointerdown', (e) => { y0 = e.clientY; h0 = sheet.offsetHeight; moved = false; sheet.classList.add('drag'); handle.setPointerCapture(e.pointerId); });
+handle.addEventListener('pointerdown', (e) => { y0 = e.clientY; h0 = sheet.offsetHeight; moved = false; sheet.classList.add('drag'); sheet.classList.remove('low'); handle.setPointerCapture(e.pointerId); });
 handle.addEventListener('pointermove', (e) => { if (!sheet.classList.contains('drag')) return; const dy = e.clientY - y0; if (Math.abs(dy) > 5) moved = true;
   sheet.style.height = Math.min(high(), Math.max(low(), h0 - dy)) + 'px'; });
 handle.addEventListener('pointerup', () => { if (!moved) return snap(!open); snap(sheet.offsetHeight > (low() + high()) / 2); });
 new MutationObserver(() => { if (!open) snap(false); }).observe($('#abar'), { attributes: true });
+// Home Screen app: some iOS versions give the page a viewport that stops short of the bottom of the
+// screen, leaving a bare band under the bottom panel (with the panel's home-bar spacing showing the row
+// below the strip). Measure the band: the panel's colour runs down over it, and that spacing goes.
+// The safe-area inset is read off a real element, so the panel heights get it as a plain number.
+function fitViewport() {
+  const pr = document.createElement('div');
+  pr.style.cssText = 'position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)';
+  document.body.appendChild(pr);
+  const cs = getComputedStyle(pr), sTop = parseFloat(cs.paddingTop) || 0, sBot = parseFloat(cs.paddingBottom) || 0; pr.remove();
+  const home = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  let gap = 0;
+  if (home && sTop > 0) {                        // drawn under the status bar: the page starts at the top of the screen
+    const land = innerWidth > innerHeight, H = land ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height);
+    gap = Math.round(H - innerHeight); if (gap < 4 || gap > 160) gap = 0;
+  }
+  const r = document.documentElement.style;
+  r.setProperty('--gapB', gap + 'px'); r.setProperty('--sb', Math.max(0, sBot - gap) + 'px');
+  fitViewport.info = { home, sTop, sBot, gap, screen: [screen.width, screen.height], inner: [innerWidth, innerHeight] };
+}
+fitViewport();
+addEventListener('resize', () => { fitViewport(); if (!open) snap(false); });
 
 // ---------- location ----------
 let meDot = null;
