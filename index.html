@@ -37,6 +37,7 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
 #pf{display:flex;background:rgba(16,20,28,.9);border-radius:22px;height:44px;padding:4px}
 #pf button{white-space:nowrap;padding:0 11px;border-radius:18px;font-size:14px;font-weight:600;color:var(--mute)}
 #pf button.on{background:var(--blue);color:#fff}
+#nowb{font-size:14px;color:var(--mute);transition:color .2s}#nowb.away{color:#fff}   /* white when the slider is away from now */
 #ticks{display:flex;align-items:center;gap:8px;z-index:500;background:rgba(16,20,28,.85);border-radius:22px;padding:0 14px;height:44px;backdrop-filter:blur(8px)}
 #ticks span{font-size:11px;color:var(--mute);white-space:nowrap;font-variant-numeric:tabular-nums}
 #trk{flex:1;position:relative;height:44px;min-width:0}
@@ -205,7 +206,7 @@ input[type=range]{width:140px;accent-color:var(--blue)}
   #strip{height:30px;padding:0 6px 0 12px;gap:7px}
   #temp{font-size:20px;min-width:34px}#place{font-size:13px}#sub{font-size:11.5px}#star{width:30px;height:30px;font-size:16px}
   #abar{font-size:12px;padding:1px 8px}
-#ptime .pt{min-width:12.5ch}.pill{padding:0 10px;font-size:15px;gap:6px}#pf button{padding:0 8px;font-size:13px}#top{gap:6px}}
+#ptime .pt{min-width:12.5ch}.pill{padding:0 10px;font-size:15px;gap:6px}#pf button{padding:0 8px;font-size:13px}#nowb{font-size:13px;padding:0 11px}#top{gap:6px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -216,6 +217,7 @@ input[type=range]{width:140px;accent-color:var(--blue)}
 <div id="top">
   <button class="pill" id="play" aria-label="Play or pause"><span id="pi">▶</span><span id="ptime">Now</span></button>
   <div id="pf"><button data-pf="now" title="Last 50 minutes of radar + the next 6 hours">6 hr</button><button data-pf="week">7 days</button></div>
+  <button class="pill" id="nowb" aria-label="Back to now" title="Back to now">Now</button>
 </div>
 <div id="ticks"></div>
 <div id="model"></div>
@@ -762,7 +764,7 @@ window.squall = { map, RV,             // handles for the site check: is any rad
   live: () => { if (!LIVE.lut) return { lut: null, rampW: LIVE.rampW }; const inv = {}; LIVE.lut.forEach((v, k) => { if ([30, 40, 60, 80, 100, 120].includes(v)) inv[v] = '#' + k.toString(16).padStart(6, '0'); });
     return { lut: LIVE.lut.size, rampW: LIVE.rampW, colours: inv, type: !!LIVE.type, parents: LIVE.parents.size }; },
   cal: () => calStatus, calLoad: () => loadCal30(true), outlook: () => outStatus,
-  toNow: () => { if (playing) $('#play').click(); frame = frames === NOWF ? NOW_I : 0; showFrame(); return frame; },
+  toNow: () => { $('#nowb').click(); return frame; }, at: () => ({ frame, now: nowIndex(), n: frames.length }),
   lightning: () => ({ n: LTG.n, err: LTG.err, ageMin: LTG.ref ? Math.round((Date.now() / 1000 - LTG.ref) / 60) : null, drawn: LTG.drawn, on: !!state.ov.lightning }),
   stale: () => { const f = frames[frame]; if (!f) return 0;      // forecast showing with live radar still on, or the reverse
     if (f.built) return allFrames.filter((x) => x.live && map.hasLayer(x.layer) && x.layer.options.opacity > 0).length;
@@ -810,6 +812,14 @@ function frameReady(i) {
   if (f.built) { const l = fLayers.get(f.url || f.near); return !!(l && l._ok); }
   return true;
 }
+// the frame nearest the present on whichever slider is showing (6 hr: the live radar's "Now")
+function nowIndex() {
+  if (frames === NOWF) return NOW_I;
+  const now = Date.now() / 1000; let i = 0, best = Infinity;
+  frames.forEach((f, k) => { const t = f.time != null ? f.time : typeof f.t === 'number' ? now + f.t * 60 : null;
+    if (t != null && Math.abs(t - now) < best) { best = Math.abs(t - now); i = k; } });
+  return i;
+}
 function showFrame() {
   const n = frames.length, near = new Set([-1, 0, 1, 2, 3, 4].map((k) => frames[(frame + k + n) % n]));
   allFrames.forEach((f) => {
@@ -833,6 +843,7 @@ function showFrame() {
   if (frames === NOWF && f) { const k = f.built || (f.live && LIVE.lut) ? 'type' : 'nws'; if ($('#model').dataset.k !== k) { $('#model').dataset.k = k; $('#model').innerHTML = radarKey(k === 'type'); } }
   if (needGrid() && (frames === MODEL || (windGrid && windGrid.built && Math.abs(windGrid.t - Date.now() / 1000) > 5400))) gridFollowsSlider();
   const sc = $('#scrub'); if (sc && +sc.value !== frame) sc.value = frame;
+  $('#nowb').classList.toggle('away', frames.length > 1 && frame !== nowIndex());
 }
 // Color key below the timeline. 7-day maps are coloured by precipitation type; live and 6-hour
 // radar use the standard NWS reflectivity colours (radar alone can't tell rain from snow).
@@ -928,6 +939,11 @@ document.addEventListener('keydown', (e) => {
     frame = (frame + (e.key === 'ArrowRight' ? 1 : -1) + frames.length) % frames.length; scrubbing = true; showFrame(); }
   if (e.key === ' ' && e.target === document.body) { e.preventDefault(); $('#play').click(); }
 });
+$('#nowb').onclick = () => {           // back to now (and stop the loop there)
+  if (!frames.length) return;
+  if (playing) { playing = false; clearInterval(timer); $('#pi').textContent = '▶'; }
+  frame = nowIndex(); scrubbing = false; showFrame();
+};
 $('#play').onclick = () => { playing = !playing; $('#pi').textContent = playing ? '❚❚' : '▶';   // no reload of the maps, so nothing blinks
   if (!frames.length) setLayer(); else startTimer(); };
 setInterval(() => { stamp = Date.now(); allFrames.forEach((f) => map.hasLayer(f.layer) && f.layer.redraw()); }, 5 * 60 * 1000);

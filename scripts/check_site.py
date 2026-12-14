@@ -180,6 +180,9 @@ def run(p, name, opts):
     test("6 hr: has 5-minute frames (60+)", lambda: (n6 >= 60, f"{n6} frames"))
     scrub_to(0.9); page.wait_for_timeout(1500)
     test("6 hr: future frame shows a time", lambda: (any(x in text("#ptime") for x in ("AM", "PM")), text("#ptime")))
+    click("#nowb"); page.wait_for_timeout(800)
+    test("6 hr: Now pill brings the slider back to now", lambda: (js("() => { const a = squall.at(); return a.frame === a.now; }"), js("() => squall.at()")))
+    scrub_to(0.9); page.wait_for_timeout(1000)
     shot("6hr-future")
     test("6 hr: radar colour key shown", lambda: (visible("#model .rkey"), text("#model")))
     flicker("6hr")
@@ -207,6 +210,8 @@ def run(p, name, opts):
     n7 = js("() => +(document.querySelector('#scrub')?.max || 0) + 1")
     test("7 days: frames loaded (150+ with 15-minute steps)", lambda: (n7 >= 150, f"{n7} frames"))
     test("7 days: key has rain, snow and ice", lambda: (all(w in text("#model") for w in ("Rain", "Snow", "Ice")), text("#model")))
+    scrub_to(0.6); page.wait_for_timeout(800); click("#nowb"); page.wait_for_timeout(800)
+    test("7 days: Now pill brings the slider back to now", lambda: (js("() => { const a = squall.at(); return a.frame === a.now && a.frame < 8; }"), js("() => squall.at()") | {"time": text("#ptime")}))
     est = []
     for frac in (0.05, 0.1, 0.2, 0.3, 0.5, 0.8):
         scrub_to(frac); page.wait_for_timeout(400); est.append(text("#ptime"))
