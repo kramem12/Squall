@@ -132,7 +132,7 @@ h3{color:#8fa0b5;font-size:13px;margin:20px 16px 8px}
 .oscroll text{text-anchor:middle;font-family:inherit}
 .oscroll .od{font-size:12px;font-weight:700;fill:#dbe2ea}.oscroll .oi{font-size:19px;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif}.oscroll .op{font-size:11px;font-weight:700;text-anchor:start}
 .oscroll .oh{font-size:11.5px;font-weight:700;fill:#fff}.oscroll .olo{font-size:11px;font-weight:600;fill:#aeb8c6}
-.oscroll .ow{font-size:9.5px;font-weight:600}.oscroll .ol{font-size:8.5px;fill:#6b7686;text-anchor:start}
+.oscroll .ow{font-size:9.5px;font-weight:600}.oscroll .osun{font-size:9px;font-weight:700;fill:#ffc94d}.oscroll .ol{font-size:8.5px;fill:#6b7686;text-anchor:start}
 .oscroll .og{stroke:#252d3a;stroke-dasharray:2 3}
 #hours::-webkit-scrollbar,#favs::-webkit-scrollbar{display:none}
 .hr{flex:none;width:56px;text-align:center;display:grid;gap:3px}
@@ -2160,39 +2160,53 @@ function renderOutlook(d, m) {
   el.dataset.spot = `${state.spot.lat},${state.spot.lon}`;
   renderNext48(d, m);
 }
-// ---- next 48 hours, in the 10-day chart's style, an hour at a time: a column every 3 hours (on the clock's
-// 3s, with the day's name at midnight) for the sky, the chance of rain or snow, the temperature on the
-// line and the wind; hourly bars and the same tap-to-read line
+// ---- next 48 hours (and the last 6), in the 10-day chart's style but shorter: a column every 3 hours on
+// the clock (the day's name at midnight) for the sky, the chance of rain or snow, the temperature on the line
+// and the wind; hourly bars, the sun's path with sunrise and sunset, and the same tap-to-read line
 function renderNext48(d, m) {
   const H = d.hourly, D = d.daily, el = $('#next48'); if (!el || !H || !H.time) return;
   const keep = el.querySelector('.oscroll') ? el.querySelector('.oscroll').scrollLeft : null;
   const idx = (t) => (new Date(t) - new Date(H.time[0])) / 3600000;
   const cur = d.current && d.current.time ? Math.max(0, idx(d.current.time)) : 0, i0 = Math.min(Math.floor(cur), H.time.length - 1);
-  const N = Math.min(48, H.time.length - i0); if (N < 6) { el.innerHTML = ''; return; }
-  const PX = innerWidth <= 600 ? 16 : 20, W = N * PX, OP = 16, end = i0 + N;
-  const yDay = 14, yIcon = 37, yPct = 55, tT = 80, tB = 146, bT = 156, bB = 198, wY = 214, Ht = 238;
+  const iS = Math.max(0, i0 - 6), end = Math.min(H.time.length, i0 + 48), N = end - iS;   // 6 hours back (as far as today's data goes), 48 ahead
+  if (end - i0 < 6) { el.innerHTML = ''; return; }
+  const PX = innerWidth <= 600 ? 16 : 20, W = N * PX, OP = 16;
+  const yDay = 13, yIcon = 33, yPct = 50, tT = 66, tB = 114, bT = 121, bB = 147, wY = 160, Ht = 182;   // shorter than the 10 days, so both fit
   const T = (i) => H.temperature_2m[i] ?? NaN, ok = [];
-  for (let i = i0; i < end; i++) if (!isNaN(T(i))) ok.push(T(i));
+  for (let i = iS; i < end; i++) if (!isNaN(T(i))) ok.push(T(i));
   if (!ok.length) return;
   const lo = Math.min(...ok), hi = Math.max(...ok), pad = Math.max(1.5, (hi - lo) * .06);
-  const Y = (v) => tB - (v - lo + pad) / (hi - lo + 2 * pad) * (tB - tT), X = (i) => (i - i0 + .5) * PX;
+  const Y = (v) => tB - (v - lo + pad) / (hi - lo + 2 * pad) * (tB - tT), X = (i) => (i - iS + .5) * PX, XT = (t) => (idx(t) - iS + .5) * PX;
   const F = (v) => m ? v * 1.8 + 32 : v, mph = (v) => m ? v / 1.609 : v, wu = m ? 'km/h' : 'mph', KC = PCOL;
   const kind = (i) => [56, 57, 66, 67].includes(H.weather_code[i]) ? 2 : (H.snowfall && H.snowfall[i] > 0) || F(T(i)) <= 33 ? 1 : 0;
   const hr = (i) => +H.time[i].slice(11, 13);
-  // the columns: now, then every 3 hours on the clock (at least 3 hours after now, so Now has room)
-  const cols = [i0]; for (let i = i0 + 3; i < end; i++) if (hr(i) % 3 === 0) cols.push(i);
+  // the columns: now, and every 3 hours on the clock (none within 2 hours of now, so Now has room)
+  const cols = []; for (let i = iS; i < end; i++) if (i === i0 || (hr(i) % 3 === 0 && (i < i0 - 2 || i > i0 + 2))) cols.push(i);
   let s = '';
-  // daylight bands and midnight dividers (below the column heads)
-  (D.sunrise || []).forEach((sr, k) => { const a = Math.max(0, (idx(sr) - i0) * PX), b = Math.min(W, (idx(D.sunset[k]) - i0) * PX);
+  // daylight
+  (D.sunrise || []).forEach((sr, k) => { const a = Math.max(0, XT(sr)), b = Math.min(W, XT(D.sunset[k]));
     if (b > a) s += `<rect x="${a.toFixed(1)}" y="${tT - 8}" width="${(b - a).toFixed(1)}" height="${bB - tT + 8}" fill="rgba(255,255,255,.04)"/>`; });
-  for (let i = i0 + 1; i < end; i++) if (hr(i) === 0) s += `<line x1="${(i - i0) * PX}" x2="${(i - i0) * PX}" y1="${yPct + 8}" y2="${Ht - 2}" stroke="#262e3c"/>`;
+  // the sun: its height above the horizon (the bottom of the temperature band), bright while it's up and a
+  // faint dotted dip at night; the dot is where it is now
+  const off = (d.utc_offset_seconds || 0) * 1000, tS = Date.parse(H.time[iS] + ':00Z') - off, { lat, lon } = state.spot;
+  const SP = []; for (let q = 0; q <= (N - 1) * 4; q++) { const h = q / 4; SP.push([(h + .5) * PX, sunElev(lat, lon, tS + h * 3600000) + .833]); }
+  const up = Math.max(25, ...SP.map((p) => p[1])), dn = Math.max(25, ...SP.map((p) => -p[1]));
+  const sy = (e) => e >= 0 ? tB - e / up * (tB - tT - 4) : tB + -e / dn * (bB - 2 - tB);
+  const sun = smoothPath(SP.map(([x, e]) => [x, sy(e)]));
+  s += `<clipPath id="n48up"><rect x="0" y="0" width="${W}" height="${tB}"/></clipPath><clipPath id="n48dn"><rect x="0" y="${tB}" width="${W}" height="${Ht - tB}"/></clipPath>`;
+  s += `<path d="${sun}" fill="none" stroke="#ffc94d" stroke-width="1.6" opacity=".8" clip-path="url(#n48up)"/><path d="${sun}" fill="none" stroke="#ffc94d" stroke-width="1.2" stroke-dasharray="2 3" opacity=".3" clip-path="url(#n48dn)"/>`;
+  // midnights: a clear divider between the days (below the column heads)
+  for (let i = iS + 1; i < end; i++) if (hr(i) === 0) s += `<line x1="${(i - iS) * PX}" x2="${(i - iS) * PX}" y1="${yPct + 7}" y2="${Ht - 1}" stroke="#66758c" stroke-width="1.5"/>`;
   // column heads: time (the day at midnight), sky, and the top chance of rain or snow until the next column
-  const taken = [];
+  const taken = []; let lastDate = cols.length ? H.time[cols[0]].slice(0, 10) : '';
   cols.forEach((i, c) => {
-    const x = X(i), nx = c + 1 < cols.length ? cols[c + 1] : end, t = new Date(H.time[i]);
-    const name = c === 0 ? 'Now' : hr(i) === 0 ? `${t.toLocaleDateString([], { weekday: 'short' })} ${t.getDate()}` : t.toLocaleTimeString([], { hour: 'numeric' });
+    const x = X(i), nx = c + 1 < cols.length ? cols[c + 1] : end, t = new Date(H.time[i]), date = H.time[i].slice(0, 10);
+    const wd = t.toLocaleDateString([], { weekday: 'short' }), hh = t.toLocaleTimeString([], { hour: 'numeric' });
+    // midnight names the day; if midnight fell too close to Now for a column, the next column carries the day
+    const name = i === i0 ? 'Now' : hr(i) === 0 ? `${wd} ${t.getDate()}` : date !== lastDate ? `${wd} ${hh}` : hh;
+    lastDate = date;
     const sym = wxIcon(H.weather_code[i], H.is_day && H.is_day[i]);
-    s += `<text x="${x.toFixed(1)}" y="${yDay}" class="od">${esc(name)}</text>` + (/^\u2744/.test(sym)
+    s += `<text x="${x.toFixed(1)}" y="${yDay}" class="od">${esc(name)}</text>` + (/^❄/.test(sym)
       ? `<svg x="${(x - 11).toFixed(1)}" y="${yIcon - 17}" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">${FLAKE_G}</svg>`
       : `<text x="${x.toFixed(1)}" y="${yIcon}" class="oi">${sym}</text>`);
     let p = 0, pk = i; for (let j = i; j < nx; j++) { const v = H.precipitation_probability[j] ?? 0; if (v > p) { p = v; pk = j; } }
@@ -2202,46 +2216,63 @@ function renderNext48(d, m) {
   });
   // chance-of-precipitation bars, one per hour
   s += `<line x1="0" x2="${W}" y1="${bT}" y2="${bT}" class="og"/><line x1="0" x2="${W}" y1="${(bT + bB) / 2}" y2="${(bT + bB) / 2}" class="og"/><line x1="0" x2="${W}" y1="${bB}" y2="${bB}" stroke="#2f3848"/>`;
-  for (let i = i0; i < end; i++) { const p = H.precipitation_probability[i] ?? 0; if (p < 3) continue;
-    const h = p / 100 * (bB - bT); s += `<rect x="${((i - i0) * PX + .6).toFixed(1)}" y="${(bB - h).toFixed(1)}" width="${(PX - 1.2).toFixed(1)}" height="${h.toFixed(1)}" fill="${KC[kind(i)]}" opacity=".85"/>`; }
-  s += `<text x="3" y="${bT + 9}" class="ol">100%</text><text x="3" y="${(bT + bB) / 2 + 9}" class="ol">50%</text>`;
+  for (let i = iS; i < end; i++) { const p = H.precipitation_probability[i] ?? 0; if (p < 3) continue;
+    const h = p / 100 * (bB - bT); s += `<rect x="${((i - iS) * PX + .6).toFixed(1)}" y="${(bB - h).toFixed(1)}" width="${(PX - 1.2).toFixed(1)}" height="${h.toFixed(1)}" fill="${KC[kind(i)]}" opacity=".85"/>`; }
+  s += `<text x="3" y="${bT + 8}" class="ol">100%</text>`;
   // temperature: the same smooth line, coloured by temperature, with a soft fill below
-  const P = []; for (let i = i0; i < end; i++) if (!isNaN(T(i))) P.push([X(i), Y(T(i))]);
+  const P = []; for (let i = iS; i < end; i++) if (!isNaN(T(i))) P.push([X(i), Y(T(i))]);
   const path = smoothPath(P);
   const stops = Array.from({ length: 21 }, (_, j) => j / 20).map((f) => `<stop offset="${f}" stop-color="${panelTemp(F(hi - (hi - lo) * f))}"/>`).join('');
   s = `<defs><linearGradient id="n48g" gradientUnits="userSpaceOnUse" x1="0" y1="${Y(hi)}" x2="0" y2="${Y(lo)}">${stops}</linearGradient></defs>` + s;
   s += `<path d="${path}L${P[P.length - 1][0].toFixed(1)},${tB}L${P[0][0].toFixed(1)},${tB}Z" fill="url(#n48g)" opacity=".13"/><path d="${path}" fill="none" stroke="url(#n48g)" stroke-width="2.6" stroke-linejoin="round"/>`;
-  // the temperature at each column, on the line (above it, or below where the heads are in the way)
+  // the temperature at each column, on the line (above it, or below where something's in the way)
   const hit = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
   cols.forEach((i) => { const v = T(i); if (isNaN(v)) return;
     const x = Math.max(13, Math.min(W - 13, X(i))), w = String(Math.round(v)).length * 7 + 8, col = panelTemp(F(v)), frz = F(v) <= 32;
     let y = Y(v) - 7, bx = [x - w / 2 - 2, y - 12, x + w / 2 + 2, y + 3];
-    if (taken.some((q) => hit(q, bx)) || y < tT - 4) { y = Y(v) + 15; bx = [x - w / 2 - 2, y - 12, x + w / 2 + 2, y + 3]; }
+    if (taken.some((q) => hit(q, bx)) || y < tT - 6) { y = Y(v) + 15; bx = [x - w / 2 - 2, y - 12, x + w / 2 + 2, y + 3]; }
     taken.push(bx);
     s += `<circle cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="2.6" fill="${col}"/><text x="${x.toFixed(1)}" y="${y.toFixed(1)}" class="oh"${frz ? ` style="fill:${col}"` : ''}>${Math.round(v)}°</text>`; });
+  // sunrise and sunset times where the sun crosses the horizon (left out where a temperature already is)
+  (D.sunrise || []).forEach((sr, k) => [[sr, 1], [D.sunset[k], -1]].forEach(([t, dir]) => { if (!t) return;
+    const x = XT(t); if (x < 0 || x > W) return;
+    const lab = `${dir > 0 ? '↑' : '↓'}${new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`, w = lab.length * 5.3 + 2;
+    for (const y of [tB - 4, tB + 10]) { const bx = dir > 0 ? [x + 2, y - 9, x + 3 + w, y + 2] : [x - 3 - w, y - 9, x - 2, y + 2];
+      if (bx[0] < -OP + 2 || bx[2] > W + OP - 2 || taken.some((q) => hit(q, bx))) continue;
+      taken.push(bx); s += `<text x="${(x + 3 * dir).toFixed(1)}" y="${y}" class="osun" style="text-anchor:${dir > 0 ? 'start' : 'end'}">${esc(lab)}</text>`; break; } }));
   // wind at each column, the same arrows and colours as the 10 days
   const wcol = (v) => { const x = mph(v); return x < 8 ? '#8a96a8' : x < 15 ? '#d5dde7' : x < 25 ? '#ffd23f' : x < 35 ? '#ff8c1a' : '#ff4d4d'; };
   cols.forEach((i) => { const v = H.wind_speed_10m && H.wind_speed_10m[i], dir = H.wind_direction_10m && H.wind_direction_10m[i]; if (v == null || dir == null) return;
     const c = wcol(v);
     s += `<g transform="translate(${X(i).toFixed(1)},${wY}) rotate(${(dir + 180) % 360})"><path d="M0,-6.5L3.6,1.5L0,-.3L-3.6,1.5Z" fill="${c}"/><line x1="0" y1="-1" x2="0" y2="5.5" stroke="${c}" stroke-width="1.6"/></g>`;
-    s += `<text x="${X(i).toFixed(1)}" y="${wY + 19}" class="ow" fill="${c}">${Math.round(v)}</text>`; });
-  // now, and the reading cursor
-  const xNow = (cur - i0 + .5) * PX;
+    s += `<text x="${X(i).toFixed(1)}" y="${wY + 18}" class="ow" fill="${c}">${Math.round(v)}</text>`; });
+  // the past dimmed, a dashed line at now with the sun's dot, and the reading cursor
+  const xNow = (cur - iS + .5) * PX, eNow = sunElev(lat, lon, Date.now()) + .833;
+  s += `<rect x="0" y="${tT - 8}" width="${Math.max(0, xNow).toFixed(1)}" height="${Ht - tT + 8}" fill="rgba(16,20,28,.55)"/>`;
   s += `<line x1="${xNow.toFixed(1)}" x2="${xNow.toFixed(1)}" y1="${tT - 10}" y2="${Ht}" stroke="#fff" stroke-opacity=".7" stroke-dasharray="3 3"/>`;
+  s += `<circle cx="${xNow.toFixed(1)}" cy="${sy(eNow).toFixed(1)}" r="3.6" fill="#ffc94d" opacity="${eNow >= 0 ? 1 : .5}"/>`;
   s += `<line id="n48cur" x1="0" x2="0" y1="${tT - 10}" y2="${Ht}" stroke="#fff" stroke-width="1.5" opacity="0"/>`;
-  el.innerHTML = `<div class="okey"><span><b style="background:linear-gradient(90deg,#468cff,#6ed2ff,#50e196,#ffd73c,#ff9b2d)"></b>Temperature</span><span><b style="background:${KC[0]}"></b>Rain</span><span><b style="background:${KC[1]}"></b>Snow</span><span><b style="background:${KC[2]}"></b>Ice</span><span>➤ Wind (${wu})</span></div>
-    <div class="oread" id="n48read"></div><div class="oscroll"><svg width="${W + 2 * OP}" height="${Ht}" viewBox="0 0 ${W + 2 * OP} ${Ht}"><g transform="translate(${OP},0)">${s}</g></svg></div>`;
-  const read = (i) => { i = Math.max(i0, Math.min(end - 1, i)); const t = new Date(H.time[i]), p = H.precipitation_probability[i] ?? 0, k = kind(i);
+  el.innerHTML = `<div class="oread" id="n48read"></div><div class="oscroll"><svg width="${W + 2 * OP}" height="${Ht}" viewBox="0 0 ${W + 2 * OP} ${Ht}"><g transform="translate(${OP},0)">${s}</g></svg></div>`;
+  const read = (i) => { i = Math.max(iS, Math.min(end - 1, i)); const t = new Date(H.time[i]), p = H.precipitation_probability[i] ?? 0, k = kind(i);
     const wd = H.wind_speed_10m ? `${compass(H.wind_direction_10m[i])} ${Math.round(H.wind_speed_10m[i])}${H.wind_gusts_10m ? `, gusts ${Math.round(H.wind_gusts_10m[i])}` : ''} ${wu}` : '';
     $('#n48read').innerHTML = `<b>${esc(t.toLocaleDateString([], { weekday: 'short' }) + ' ' + t.toLocaleTimeString([], { hour: 'numeric' }))}</b> · ${wxIcon(H.weather_code[i], H.is_day && H.is_day[i])} ${Math.round(T(i))}° · <span style="color:${KC[k]}">${p}% ${['rain', 'snow', 'ice'][k]}</span> · ${esc(wd)}`;
     const c = el.querySelector('#n48cur'); c.setAttribute('x1', X(i)); c.setAttribute('x2', X(i)); c.setAttribute('opacity', '1'); };
   const svg = el.querySelector('svg'), sc = el.querySelector('.oscroll');
-  const at = (e) => { const r = svg.getBoundingClientRect(); return i0 + Math.floor((e.clientX - r.left - OP) / PX); };
+  const at = (e) => { const r = svg.getBoundingClientRect(); return iS + Math.floor((e.clientX - r.left - OP) / PX); };
   svg.addEventListener('pointerdown', (e) => read(at(e)));
   svg.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' || e.buttons) read(at(e)); });
   read(i0);
   if (keep != null && el.dataset.spot === `${state.spot.lat},${state.spot.lon}`) sc.scrollLeft = keep;
   el.dataset.spot = `${state.spot.lat},${state.spot.lon}`;
+}
+// the sun's height above the horizon in degrees (good to a fraction of a degree), at a moment in ms
+function sunElev(lat, lon, ms) {
+  const R = Math.PI / 180, dd = ms / 86400000 - 10957.5;                       // days from 2000-01-01 12:00 UTC
+  const g = (357.529 + 0.98560028 * dd) * R, q = 280.459 + 0.98564736 * dd;
+  const L = (q + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * R, ob = (23.439 - 0.00000036 * dd) * R;
+  const ra = Math.atan2(Math.cos(ob) * Math.sin(L), Math.cos(L)), dec = Math.asin(Math.sin(ob) * Math.sin(L));
+  const gmst = ((18.697374558 + 24.06570982441908 * dd) % 24 + 24) % 24, ha = gmst * 15 * R + lon * R - ra;
+  return Math.asin(Math.sin(lat * R) * Math.sin(dec) + Math.cos(lat * R) * Math.cos(dec) * Math.cos(ha)) / R;
 }
 // ---- week graphs, drawn at the panel's real width (redrawn when it changes) so text and lines stay crisp:
 // smooth lines, round-number gridlines, day names centred on each day, and a cursor that reads every
