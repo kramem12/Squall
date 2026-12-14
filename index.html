@@ -2447,7 +2447,14 @@ function locate(fly, asked) {          // asked = the person tapped the location
 // won't ask again by itself, so explain how to switch it back on for this device.
 function locHelp(show) {
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
-  $('#lochow').innerHTML = ios
+  // opened from the Home Screen: it keeps its own location answer, separate from Safari's website settings
+  const home = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  $('#lochow').innerHTML = ios && home
+    ? `The Home Screen app keeps its own location setting, apart from Safari's:<ol>
+        <li>Open the <b>Settings</b> app → <b>Privacy &amp; Security</b> → <b>Location Services</b>. Make sure it's on and <b>Safari Websites</b> is set to <b>While Using the App</b>, then tap <b>Try again</b>.</li>
+        <li>Still off? Remove Squall from the Home Screen, add it again from Safari, open it and tap the location button, then choose <b>Allow</b>. (That copy starts fresh, so star your places again.)</li></ol>
+       You can always long-press the map to pick your spot; Squall remembers it.`
+    : ios
     ? `To use your location, turn it on, then tap <b>Try again</b>:<ol>
         <li>Open the <b>Settings</b> app → <b>Privacy &amp; Security</b> → <b>Location Services</b>. Make sure it's on, then tap <b>Safari Websites</b> → <b>While Using the App</b>.</li>
         <li>In Safari, tap <b>aA</b> in the address bar → <b>Website Settings</b> → <b>Location</b> → <b>Allow</b>.</li></ol>`
