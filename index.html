@@ -1560,10 +1560,10 @@ map.on('move zoomend resize', () => { if (frontSet) drawFronts(); });
 
 // ---------- lightning: flashes seen by the GOES-East/West Geostationary Lightning Mappers (NOAA) ----------
 // A scheduled job keeps the last hour in strikes.json on the repository's `lightning` branch (refreshed
-// every ~5 minutes). Drawn as small bolts, white when brand new, then yellow, orange and red up to 15
-// minutes old, for the 15 minutes before the slider's time: it plays along with the past radar.
+// every ~5 minutes). Drawn as small bolts, white when brand new, then yellow, orange, red and dark red up to
+// 30 minutes old, for the 30 minutes before the slider's time: it plays along with the past radar.
 const LTG_URL = 'https://raw.githubusercontent.com/kramem12/Squall/lightning/strikes.json';
-const LTG_WIN = [[120, '#ffffff'], [300, '#ffe14d'], [600, '#ffa01c'], [900, '#ff4d4d']];   // [age under (s), colour]
+const LTG_WIN = [[120, '#ffffff'], [300, '#ffe14d'], [600, '#ffa01c'], [1200, '#ff4d4d'], [1800, '#b3263a']];   // [age under (s), colour]
 const LTG = { n: 0, lat: null, lon: null, t: null, ref: 0, at: 0, err: null, timer: 0, T: null, drawn: 0, credit: false };
 const ltgCv = paneCanvas('ltgPane', 396), lctx = ltgCv.getContext('2d');
 async function loadLightning() {
@@ -1712,8 +1712,9 @@ function legend() {
     if (frontSet) [['#2f7bff', 'Cold front'], ['#ff3b3b', 'Warm front'], ['#b05cff', 'Occluded front'], ['#d9a03f', 'Trough']].forEach((r) => rows.push(r));
     else if (frontSets.length) rows.push(['transparent', `Fronts: forecast only to ${new Date(frontSets[frontSets.length - 1].t * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric' })}`]);
   }
-  if (state.ov.lightning) rows.push(LTG.err && !LTG.n ? ['transparent', 'Lightning: unavailable right now']
-    : ['linear-gradient(90deg,#ffffff,#ffe14d 35%,#ffa01c 68%,#ff4d4d)', 'Lightning: newest → 15 min old']);
+  if (state.ov.lightning) { const old = LTG.ref && Date.now() / 1000 - LTG.ref > 600;      // the feed is late: say how late
+    rows.push(LTG.err && !LTG.n ? ['transparent', 'Lightning: unavailable right now']
+      : ['linear-gradient(90deg,#ffffff,#ffe14d 25%,#ffa01c 50%,#ff4d4d 75%,#b3263a)', `Lightning: newest → 30 min old${old ? ` · as of ${new Date(LTG.ref * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}`]); }
   if (state.ov.alerts) [...new Set(alertFeats.filter((f) => state.wcat.includes(wcat(f.properties.event))).map((f) => f.properties.event))].slice(0, 5).forEach((e) => rows.push([acol(e), e]));
   el.style.display = rows.length ? 'block' : 'none';
   el.innerHTML = `<div style="font-weight:700;color:#fff">Legend ${el.classList.contains('min') ? '▸' : '▾'}</div>` + rows.map(([c, n]) => `<div><b style="background:${c}"></b>${esc(n)}</div>`).join('');
@@ -1746,7 +1747,7 @@ const LYRS = [['radar', 'Radar'], ['sat', 'Satellite (clouds)'], ['none', 'None'
 const OVS = [['tracks', 'Storm tracks', 'Cell paths, threat analysis, arrival times'], ['streams', 'Windstreams', 'Animated wind flow'],
   ['arrows', 'Wind speed arrows', 'Speed and direction across the map'], ['temps', 'Temperatures', 'Current temperature across the map'],
   ['qpf', 'Rain totals', 'NWS forecast; in the 7-day view, a running total to the slider time'], ['fronts', 'Fronts', 'WPC analyses and forecasts (to about 2½ days); follow the slider'],
-  ['lightning', 'Lightning', 'GOES satellites (NOAA), the 15 minutes before the slider time; follows the past radar'],
+  ['lightning', 'Lightning', 'GOES satellites (NOAA), the 30 minutes before the slider time; follows the past radar'],
   ['alerts', 'Watches & warnings', 'NWS, refreshed every 2 min'], ['quakes', 'Earthquakes', 'Magnitude 2.5+, past day']];
 function renderPanel() {
   $('#lyr').innerHTML = LYRS.map(([k, n]) => `<button class="chip${state.layer === k ? ' on' : ''}" data-l="${k}">${n}</button>`).join('');
@@ -1861,7 +1862,7 @@ $('#qRain').onclick = () => { legend.keyHidden = false; state.ov.qpf = !state.ov
 $('#qFront').onclick = () => { state.ov.fronts = !state.ov.fronts; save(); renderPanel(); applyOverlay('fronts'); quickState(); toast(state.ov.fronts ? 'Fronts on' : 'Fronts off'); };
 // fold the on/off buttons up out of the way (the menu and location buttons stay)
 $('#qFold').onclick = () => { store.set('quickFolded', !store.get('quickFolded', false)); quickState(); };
-$('#qLtg').onclick = () => { state.ov.lightning = !state.ov.lightning; save(); renderPanel(); applyOverlay('lightning'); quickState(); toast(state.ov.lightning ? 'Lightning on: the last 15 minutes' : 'Lightning off'); };
+$('#qLtg').onclick = () => { state.ov.lightning = !state.ov.lightning; save(); renderPanel(); applyOverlay('lightning'); quickState(); toast(state.ov.lightning ? 'Lightning on: the last 30 minutes' : 'Lightning off'); };
 $('#qTrk').onclick = () => { state.ov.tracks = !state.ov.tracks; save(); renderPanel(); applyOverlay('tracks'); quickState(); toast(state.ov.tracks ? 'Storm tracks on' : 'Storm tracks off'); };
 function applyOverlay(k) {
   if (k === 'tracks') loadTracks();

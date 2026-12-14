@@ -1,14 +1,20 @@
 name: Update lightning
 
-# Every 5 minutes: the last hour of lightning from the GOES-East and GOES-West Geostationary Lightning
-# Mappers (NOAA, public domain), saved as one small file on the `lightning` branch for the app to read.
+# The last hour of lightning from the GOES-East and GOES-West Geostationary Lightning Mappers (NOAA,
+# public domain), saved as one small file on the `lightning` branch for the app to read.
+#
+# GitHub runs frequent schedules late (often only once an hour), so the job keeps itself going: each
+# run asks for the next one, and the wait timer on the `lightning-timer` environment (Settings ->
+# Environments -> lightning-timer -> Wait timer: 4 minutes) spaces the runs about 5 minutes apart
+# without holding a runner. Without that wait timer the runs don't chain and the schedule is all there is.
 on:
   schedule:
-    - cron: "2-59/5 * * * *"
+    - cron: "4-59/15 * * * *"
   workflow_dispatch:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: lightning
@@ -18,7 +24,18 @@ jobs:
   lightning:
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    environment:
+      name: lightning-timer
+      deployment: false
     steps:
+      - name: How long this run waited to start
+        id: wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          created=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}" -q .created_at)
+          waited=$(( $(date +%s) - $(date -d "$created" +%s) ))
+          echo "waited=$waited" >> "$GITHUB_OUTPUT"; echo "waited ${waited}s"
       - uses: actions/checkout@v4
         with:
           sparse-checkout: scripts
@@ -43,3 +60,10 @@ jobs:
           git add -A
           git commit -qm "Lightning $(date -u +%Y-%m-%dT%H:%MZ)"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" lightning
+      # keep going: only when the wait timer is on (this run waited minutes to start), so runs never
+      # chain back to back
+      - name: Ask for the next run
+        if: always() && fromJSON(steps.wait.outputs.waited || '0') >= 150
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run lightning.yml -R "${{ github.repository }}" --ref "${{ github.ref_name }}"

@@ -188,8 +188,9 @@ def main():
         json.dump(out, fh, separators=(",", ":"))
     with open(os.path.join(out_dir, "README.md"), "w") as fh:
         fh.write("# Lightning for Squall\n\nThe last hour of lightning flashes from the GOES-East and GOES-West Geostationary "
-                 "Lightning Mappers (NOAA, public domain), refreshed every few minutes by `.github/workflows/lightning.yml` "
-                 "on the main branch. The app reads `strikes.json`; this branch is replaced on every update.\n")
+                 "Lightning Mappers (NOAA, public domain), refreshed about every 5 minutes by `.github/workflows/lightning.yml` "
+                 "on the main branch (see the notes there about the `lightning-timer` wait timer). The app reads `strikes.json`; "
+                 "this branch is replaced on every update.\n")
     print(f"wrote {len(f)} flashes ({os.path.getsize(os.path.join(out_dir, 'strikes.json')) // 1024} KB), "
           f"newest {int(f[0, 0]) if len(f) else '-'} s old")
 
