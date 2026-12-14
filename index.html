@@ -214,7 +214,7 @@ input[type=range]{width:140px;accent-color:var(--blue)}
 
 <div id="dock">
 <div id="top">
-  <button class="pill" id="play" aria-label="Play or pause"><span id="pi">❚❚</span><span id="ptime">Now</span></button>
+  <button class="pill" id="play" aria-label="Play or pause"><span id="pi">▶</span><span id="ptime">Now</span></button>
   <div id="pf"><button data-pf="now" title="Last 50 minutes of radar + the next 6 hours">6 hr</button><button data-pf="week">7 days</button></div>
 </div>
 <div id="ticks"></div>
@@ -510,7 +510,7 @@ const PAST = [50, 45, 40, 35, 30, 25, 20, 15, 10, 5, 0].map((m) => ({ label: m ?
 const FUTURE = Array.from({ length: 25 }, (_, i) => i * 15).map((m) => m === 0 ? PAST[PAST.length - 1] :
   ({ label: m < 60 ? `+${m} min` : m % 60 ? `+${Math.floor(m / 60)} h ${m % 60} m` : `+${m / 60} hr`, t: m, fut: true, layer: tile(`hrrr::REFD-F${String(m).padStart(4, '0')}-0`, 'Future radar: NOAA HRRR via IEM') }));
 const SAT = [{ label: 'Satellite', t: 0, layer: tile('goes-ir-4km-900913', 'Satellite: NOAA GOES via IEM') }];
-let frames = PAST, frame = PAST.length - 1, playing = true, timer = null;
+let frames = PAST, frame = PAST.length - 1, playing = false, timer = null;   // opens paused at Now; ▶ starts the loop
 let scrubbing = false, playStep = 200;                    // dragging the slider: swap frames instantly (no fades to pile up)
 const allFrames = [...PAST, ...FUTURE.slice(1), ...SAT];
 // "6 hr": the last 50 minutes of real radar, then the next 6 hours. The future part is our own HRRR frames

@@ -142,6 +142,7 @@ def run(p, name, opts):
     page.wait_for_timeout(9000)
     shot("start")
     test("page loaded without script errors", lambda: (not log["page_errors"], log["page_errors"][:2]))
+    test("opens paused (no autoplay)", lambda: (text("#pi").strip() == "▶", text("#pi") + " " + text("#ptime")))
     test("forecast panel filled in", lambda: (text("#temp").strip() not in ("", "--"), text("#temp") + " " + text("#place")))
     test("location button shows 'on you' after locating", lambda: (has_class("#me", "here"), js("() => document.querySelector('#me').className")))
 
