@@ -2179,8 +2179,8 @@ function renderNext48(d, m) {
   const F = (v) => m ? v * 1.8 + 32 : v, mph = (v) => m ? v / 1.609 : v, wu = m ? 'km/h' : 'mph', KC = PCOL;
   const kind = (i) => [56, 57, 66, 67].includes(H.weather_code[i]) ? 2 : (H.snowfall && H.snowfall[i] > 0) || F(T(i)) <= 33 ? 1 : 0;
   const hr = (i) => +H.time[i].slice(11, 13);
-  // the columns: now, then every 3 hours on the clock (at least 2 hours after now)
-  const cols = [i0]; for (let i = i0 + 2; i < end; i++) if (hr(i) % 3 === 0) cols.push(i);
+  // the columns: now, then every 3 hours on the clock (at least 3 hours after now, so Now has room)
+  const cols = [i0]; for (let i = i0 + 3; i < end; i++) if (hr(i) % 3 === 0) cols.push(i);
   let s = '';
   // daylight bands and midnight dividers (below the column heads)
   (D.sunrise || []).forEach((sr, k) => { const a = Math.max(0, (idx(sr) - i0) * PX), b = Math.min(W, (idx(D.sunset[k]) - i0) * PX);

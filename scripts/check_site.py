@@ -296,7 +296,7 @@ def run(p, name, opts):
         count("#outlook .oscroll > svg") == 1 and count("#outlook svg text.oh") >= 5 and count("#graphs .graph > svg") == 3,
         "outlook=%s highs=%s graphs=%s" % (count("#outlook .oscroll > svg"), count("#outlook svg text.oh"), count("#graphs .graph > svg"))))
     test("forecast panel has the 48-hour chart (a column every 3 hours)", lambda: (
-        count("#next48 .oscroll > svg") == 1 and count("#next48 svg text.od") >= 14 and count("#next48 svg text.oh") >= 14,
+        count("#next48 .oscroll > svg") == 1 and count("#next48 svg text.od") >= 13 and count("#next48 svg text.oh") >= 13,
         "svg=%s heads=%s temps=%s read=%s" % (count("#next48 .oscroll > svg"), count("#next48 svg text.od"), count("#next48 svg text.oh"), text("#n48read"))))
     shot("forecast-sheet")
 
