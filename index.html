@@ -2237,9 +2237,10 @@ function renderNext48(d, m) {
   (D.sunrise || []).forEach((sr, k) => [[sr, 1], [D.sunset[k], -1]].forEach(([t, dir]) => { if (!t) return;
     const x = XT(t); if (x < 0 || x > W) return;
     const lab = `${dir > 0 ? '↑' : '↓'}${new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`, w = lab.length * 5.3 + 2;
-    for (const y of [tB - 4, tB + 10]) { const bx = dir > 0 ? [x + 2, y - 9, x + 3 + w, y + 2] : [x - 3 - w, y - 9, x - 2, y + 2];
+    // on the night side of the crossing (before sunrise, after sunset), where the sun's line is below the horizon
+    for (const y of [tB - 4, tB + 10]) { const bx = dir > 0 ? [x - 3 - w, y - 9, x - 2, y + 2] : [x + 2, y - 9, x + 3 + w, y + 2];
       if (bx[0] < -OP + 2 || bx[2] > W + OP - 2 || taken.some((q) => hit(q, bx))) continue;
-      taken.push(bx); s += `<text x="${(x + 3 * dir).toFixed(1)}" y="${y}" class="osun" style="text-anchor:${dir > 0 ? 'start' : 'end'}">${esc(lab)}</text>`; break; } }));
+      taken.push(bx); s += `<text x="${(x - 3 * dir).toFixed(1)}" y="${y}" class="osun" style="text-anchor:${dir > 0 ? 'end' : 'start'}">${esc(lab)}</text>`; break; } }));
   // wind at each column, the same arrows and colours as the 10 days
   const wcol = (v) => { const x = mph(v); return x < 8 ? '#8a96a8' : x < 15 ? '#d5dde7' : x < 25 ? '#ffd23f' : x < 35 ? '#ff8c1a' : '#ff4d4d'; };
   cols.forEach((i) => { const v = H.wind_speed_10m && H.wind_speed_10m[i], dir = H.wind_direction_10m && H.wind_direction_10m[i]; if (v == null || dir == null) return;
