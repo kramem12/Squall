@@ -19,6 +19,7 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;overflow:hidden;overscroll-behavior:none}
 #map{position:fixed;inset:0;background:#0b0e14}
+html{background:#12161d}   /* shows only where the page falls short of the screen (Home Screen app): the panel's colour */
 .leaflet-control-attribution{font-size:9px;background:rgba(0,0,0,.45)!important;color:#ccc}
 .leaflet-control-attribution a{color:#ddd}
 .leaflet-popup-content-wrapper,.leaflet-popup-tip{background:#141a24;color:#fff}
@@ -252,6 +253,7 @@ input[type=range]{width:140px;accent-color:var(--blue)}
   </div>
   <div id="body">
     <div id="favwrap"></div>
+    <h3>Next 48 hours</h3><div id="next48"></div>
     <h3>Next 10 days</h3><div id="outlook"></div>
     <h3>Graphs · next 7 days</h3><div id="graphs"></div>
     <h3>Details</h3><div id="grid"></div>
@@ -1951,13 +1953,15 @@ const WX = { 0: ['Clear', '☀️'], 1: ['Mostly clear', '🌤️'], 2: ['Partly
   71: ['Light snow', '🌨️'], 73: ['Snow', '🌨️'], 75: ['Heavy snow', '❄️'], 77: ['Snow grains', '🌨️'], 80: ['Showers', '🌦️'], 81: ['Showers', '🌧️'],
   82: ['Violent showers', '⛈️'], 85: ['Snow showers', '🌨️'], 86: ['Heavy snow showers', '❄️'], 95: ['Thunderstorm', '⛈️'], 96: ['T-storm with hail', '⛈️'], 99: ['T-storm, heavy hail', '⛈️'] };
 const wx = (c) => WX[c] || ['—', '·'];
+const WXN = { 0: '🌙', 1: '🌙', 2: '☁️' };                    // clear and partly cloudy after dark
+const wxIcon = (c, day) => (day === 0 && WXN[c]) || wx(c)[1];
 let fcReq = 0;
 async function loadForecast() {
   const { lat, lon } = state.spot, m = metric(), id = ++fcReq;
   try {
     const d = await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
       `&current=temperature_2m,apparent_temperature,relative_humidity_2m,dew_point_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl,weather_code,visibility,precipitation,uv_index` +
-      `&hourly=temperature_2m,dew_point_2m,pressure_msl,precipitation_probability,weather_code,snowfall,wind_speed_10m,wind_direction_10m,wind_gusts_10m` +
+      `&hourly=temperature_2m,dew_point_2m,pressure_msl,precipitation_probability,weather_code,snowfall,wind_speed_10m,wind_direction_10m,wind_gusts_10m,is_day` +
       `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,snowfall_sum,rain_sum,sunrise,sunset` +
       `&temperature_unit=${m ? 'celsius' : 'fahrenheit'}&wind_speed_unit=${m ? 'kmh' : 'mph'}&precipitation_unit=${m ? 'mm' : 'inch'}&timezone=auto&forecast_days=10`);
     if (id !== fcReq) return;
@@ -2145,7 +2149,7 @@ function renderOutlook(d, m) {
   // reading: tap or drag across the chart
   const read = (i) => { i = Math.max(0, Math.min(n - 1, i)); const t = new Date(H.time[i]), p = H.precipitation_probability[i] ?? 0, k = kind(i);
     const wd = H.wind_speed_10m ? `${compass(H.wind_direction_10m[i])} ${Math.round(H.wind_speed_10m[i])}${H.wind_gusts_10m ? `, gusts ${Math.round(H.wind_gusts_10m[i])}` : ''} ${wu}` : '';
-    $('#oread').innerHTML = `<b>${esc(t.toLocaleDateString([], { weekday: 'short' }) + ' ' + t.toLocaleTimeString([], { hour: 'numeric' }))}</b> · ${wx(H.weather_code[i])[1]} ${Math.round(temps[i])}° · <span style="color:${KC[k]}">${p}% ${['rain', 'snow', 'ice'][k]}</span> · ${esc(wd)}`;
+    $('#oread').innerHTML = `<b>${esc(t.toLocaleDateString([], { weekday: 'short' }) + ' ' + t.toLocaleTimeString([], { hour: 'numeric' }))}</b> · ${wxIcon(H.weather_code[i], H.is_day && H.is_day[i])} ${Math.round(temps[i])}° · <span style="color:${KC[k]}">${p}% ${['rain', 'snow', 'ice'][k]}</span> · ${esc(wd)}`;
     const c = el.querySelector('#ocur'); c.setAttribute('x1', X(i)); c.setAttribute('x2', X(i)); c.setAttribute('opacity', '1'); };
   const svg = el.querySelector('svg'), sc = el.querySelector('.oscroll');
   const at = (e) => { const r = svg.getBoundingClientRect(); return Math.floor((e.clientX - r.left - OP) / PX); };
@@ -2153,6 +2157,90 @@ function renderOutlook(d, m) {
   svg.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' || e.buttons) read(at(e)); });
   read(Math.floor(cur));
   sc.scrollLeft = keep != null && el.dataset.spot === `${state.spot.lat},${state.spot.lon}` ? keep : Math.max(0, xNow + OP - 40);
+  el.dataset.spot = `${state.spot.lat},${state.spot.lon}`;
+  renderNext48(d, m);
+}
+// ---- next 48 hours, in the 10-day chart's style, an hour at a time: a column every 3 hours (on the clock's
+// 3s, with the day's name at midnight) for the sky, the chance of rain or snow, the temperature on the
+// line and the wind; hourly bars and the same tap-to-read line
+function renderNext48(d, m) {
+  const H = d.hourly, D = d.daily, el = $('#next48'); if (!el || !H || !H.time) return;
+  const keep = el.querySelector('.oscroll') ? el.querySelector('.oscroll').scrollLeft : null;
+  const idx = (t) => (new Date(t) - new Date(H.time[0])) / 3600000;
+  const cur = d.current && d.current.time ? Math.max(0, idx(d.current.time)) : 0, i0 = Math.min(Math.floor(cur), H.time.length - 1);
+  const N = Math.min(48, H.time.length - i0); if (N < 6) { el.innerHTML = ''; return; }
+  const PX = innerWidth <= 600 ? 16 : 20, W = N * PX, OP = 16, end = i0 + N;
+  const yDay = 14, yIcon = 37, yPct = 55, tT = 80, tB = 146, bT = 156, bB = 198, wY = 214, Ht = 238;
+  const T = (i) => H.temperature_2m[i] ?? NaN, ok = [];
+  for (let i = i0; i < end; i++) if (!isNaN(T(i))) ok.push(T(i));
+  if (!ok.length) return;
+  const lo = Math.min(...ok), hi = Math.max(...ok), pad = Math.max(1.5, (hi - lo) * .06);
+  const Y = (v) => tB - (v - lo + pad) / (hi - lo + 2 * pad) * (tB - tT), X = (i) => (i - i0 + .5) * PX;
+  const F = (v) => m ? v * 1.8 + 32 : v, mph = (v) => m ? v / 1.609 : v, wu = m ? 'km/h' : 'mph', KC = PCOL;
+  const kind = (i) => [56, 57, 66, 67].includes(H.weather_code[i]) ? 2 : (H.snowfall && H.snowfall[i] > 0) || F(T(i)) <= 33 ? 1 : 0;
+  const hr = (i) => +H.time[i].slice(11, 13);
+  // the columns: now, then every 3 hours on the clock (at least 2 hours after now)
+  const cols = [i0]; for (let i = i0 + 2; i < end; i++) if (hr(i) % 3 === 0) cols.push(i);
+  let s = '';
+  // daylight bands and midnight dividers (below the column heads)
+  (D.sunrise || []).forEach((sr, k) => { const a = Math.max(0, (idx(sr) - i0) * PX), b = Math.min(W, (idx(D.sunset[k]) - i0) * PX);
+    if (b > a) s += `<rect x="${a.toFixed(1)}" y="${tT - 8}" width="${(b - a).toFixed(1)}" height="${bB - tT + 8}" fill="rgba(255,255,255,.04)"/>`; });
+  for (let i = i0 + 1; i < end; i++) if (hr(i) === 0) s += `<line x1="${(i - i0) * PX}" x2="${(i - i0) * PX}" y1="${yPct + 8}" y2="${Ht - 2}" stroke="#262e3c"/>`;
+  // column heads: time (the day at midnight), sky, and the top chance of rain or snow until the next column
+  const taken = [];
+  cols.forEach((i, c) => {
+    const x = X(i), nx = c + 1 < cols.length ? cols[c + 1] : end, t = new Date(H.time[i]);
+    const name = c === 0 ? 'Now' : hr(i) === 0 ? `${t.toLocaleDateString([], { weekday: 'short' })} ${t.getDate()}` : t.toLocaleTimeString([], { hour: 'numeric' });
+    const sym = wxIcon(H.weather_code[i], H.is_day && H.is_day[i]);
+    s += `<text x="${x.toFixed(1)}" y="${yDay}" class="od">${esc(name)}</text>` + (/^\u2744/.test(sym)
+      ? `<svg x="${(x - 11).toFixed(1)}" y="${yIcon - 17}" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">${FLAKE_G}</svg>`
+      : `<text x="${x.toFixed(1)}" y="${yIcon}" class="oi">${sym}</text>`);
+    let p = 0, pk = i; for (let j = i; j < nx; j++) { const v = H.precipitation_probability[j] ?? 0; if (v > p) { p = v; pk = j; } }
+    if (p >= 10) { const k = kind(pk), col = KC[k], tw = String(p).length * 6.9 + 10.5, gx = x - (9 + 2 + tw) / 2;
+      s += `<g transform="translate(${gx.toFixed(1)},${yPct - 9})" color="${col}">${PICON[k === 1 ? 1 : 0].replace('<svg', '<svg width="9" height="11"')}</g><text x="${(gx + 11).toFixed(1)}" y="${yPct}" class="op" fill="${col}">${p}%</text>`;
+      taken.push([x - 18, yPct - 12, x + 18, yPct + 3]); }
+  });
+  // chance-of-precipitation bars, one per hour
+  s += `<line x1="0" x2="${W}" y1="${bT}" y2="${bT}" class="og"/><line x1="0" x2="${W}" y1="${(bT + bB) / 2}" y2="${(bT + bB) / 2}" class="og"/><line x1="0" x2="${W}" y1="${bB}" y2="${bB}" stroke="#2f3848"/>`;
+  for (let i = i0; i < end; i++) { const p = H.precipitation_probability[i] ?? 0; if (p < 3) continue;
+    const h = p / 100 * (bB - bT); s += `<rect x="${((i - i0) * PX + .6).toFixed(1)}" y="${(bB - h).toFixed(1)}" width="${(PX - 1.2).toFixed(1)}" height="${h.toFixed(1)}" fill="${KC[kind(i)]}" opacity=".85"/>`; }
+  s += `<text x="3" y="${bT + 9}" class="ol">100%</text><text x="3" y="${(bT + bB) / 2 + 9}" class="ol">50%</text>`;
+  // temperature: the same smooth line, coloured by temperature, with a soft fill below
+  const P = []; for (let i = i0; i < end; i++) if (!isNaN(T(i))) P.push([X(i), Y(T(i))]);
+  const path = smoothPath(P);
+  const stops = Array.from({ length: 21 }, (_, j) => j / 20).map((f) => `<stop offset="${f}" stop-color="${panelTemp(F(hi - (hi - lo) * f))}"/>`).join('');
+  s = `<defs><linearGradient id="n48g" gradientUnits="userSpaceOnUse" x1="0" y1="${Y(hi)}" x2="0" y2="${Y(lo)}">${stops}</linearGradient></defs>` + s;
+  s += `<path d="${path}L${P[P.length - 1][0].toFixed(1)},${tB}L${P[0][0].toFixed(1)},${tB}Z" fill="url(#n48g)" opacity=".13"/><path d="${path}" fill="none" stroke="url(#n48g)" stroke-width="2.6" stroke-linejoin="round"/>`;
+  // the temperature at each column, on the line (above it, or below where the heads are in the way)
+  const hit = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+  cols.forEach((i) => { const v = T(i); if (isNaN(v)) return;
+    const x = Math.max(13, Math.min(W - 13, X(i))), w = String(Math.round(v)).length * 7 + 8, col = panelTemp(F(v)), frz = F(v) <= 32;
+    let y = Y(v) - 7, bx = [x - w / 2 - 2, y - 12, x + w / 2 + 2, y + 3];
+    if (taken.some((q) => hit(q, bx)) || y < tT - 4) { y = Y(v) + 15; bx = [x - w / 2 - 2, y - 12, x + w / 2 + 2, y + 3]; }
+    taken.push(bx);
+    s += `<circle cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="2.6" fill="${col}"/><text x="${x.toFixed(1)}" y="${y.toFixed(1)}" class="oh"${frz ? ` style="fill:${col}"` : ''}>${Math.round(v)}°</text>`; });
+  // wind at each column, the same arrows and colours as the 10 days
+  const wcol = (v) => { const x = mph(v); return x < 8 ? '#8a96a8' : x < 15 ? '#d5dde7' : x < 25 ? '#ffd23f' : x < 35 ? '#ff8c1a' : '#ff4d4d'; };
+  cols.forEach((i) => { const v = H.wind_speed_10m && H.wind_speed_10m[i], dir = H.wind_direction_10m && H.wind_direction_10m[i]; if (v == null || dir == null) return;
+    const c = wcol(v);
+    s += `<g transform="translate(${X(i).toFixed(1)},${wY}) rotate(${(dir + 180) % 360})"><path d="M0,-6.5L3.6,1.5L0,-.3L-3.6,1.5Z" fill="${c}"/><line x1="0" y1="-1" x2="0" y2="5.5" stroke="${c}" stroke-width="1.6"/></g>`;
+    s += `<text x="${X(i).toFixed(1)}" y="${wY + 19}" class="ow" fill="${c}">${Math.round(v)}</text>`; });
+  // now, and the reading cursor
+  const xNow = (cur - i0 + .5) * PX;
+  s += `<line x1="${xNow.toFixed(1)}" x2="${xNow.toFixed(1)}" y1="${tT - 10}" y2="${Ht}" stroke="#fff" stroke-opacity=".7" stroke-dasharray="3 3"/>`;
+  s += `<line id="n48cur" x1="0" x2="0" y1="${tT - 10}" y2="${Ht}" stroke="#fff" stroke-width="1.5" opacity="0"/>`;
+  el.innerHTML = `<div class="okey"><span><b style="background:linear-gradient(90deg,#468cff,#6ed2ff,#50e196,#ffd73c,#ff9b2d)"></b>Temperature</span><span><b style="background:${KC[0]}"></b>Rain</span><span><b style="background:${KC[1]}"></b>Snow</span><span><b style="background:${KC[2]}"></b>Ice</span><span>➤ Wind (${wu})</span></div>
+    <div class="oread" id="n48read"></div><div class="oscroll"><svg width="${W + 2 * OP}" height="${Ht}" viewBox="0 0 ${W + 2 * OP} ${Ht}"><g transform="translate(${OP},0)">${s}</g></svg></div>`;
+  const read = (i) => { i = Math.max(i0, Math.min(end - 1, i)); const t = new Date(H.time[i]), p = H.precipitation_probability[i] ?? 0, k = kind(i);
+    const wd = H.wind_speed_10m ? `${compass(H.wind_direction_10m[i])} ${Math.round(H.wind_speed_10m[i])}${H.wind_gusts_10m ? `, gusts ${Math.round(H.wind_gusts_10m[i])}` : ''} ${wu}` : '';
+    $('#n48read').innerHTML = `<b>${esc(t.toLocaleDateString([], { weekday: 'short' }) + ' ' + t.toLocaleTimeString([], { hour: 'numeric' }))}</b> · ${wxIcon(H.weather_code[i], H.is_day && H.is_day[i])} ${Math.round(T(i))}° · <span style="color:${KC[k]}">${p}% ${['rain', 'snow', 'ice'][k]}</span> · ${esc(wd)}`;
+    const c = el.querySelector('#n48cur'); c.setAttribute('x1', X(i)); c.setAttribute('x2', X(i)); c.setAttribute('opacity', '1'); };
+  const svg = el.querySelector('svg'), sc = el.querySelector('.oscroll');
+  const at = (e) => { const r = svg.getBoundingClientRect(); return i0 + Math.floor((e.clientX - r.left - OP) / PX); };
+  svg.addEventListener('pointerdown', (e) => read(at(e)));
+  svg.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' || e.buttons) read(at(e)); });
+  read(i0);
+  if (keep != null && el.dataset.spot === `${state.spot.lat},${state.spot.lon}`) sc.scrollLeft = keep;
   el.dataset.spot = `${state.spot.lat},${state.spot.lon}`;
 }
 // ---- week graphs, drawn at the panel's real width (redrawn when it changes) so text and lines stay crisp:
@@ -2467,7 +2555,7 @@ function fitViewport() {
   const bar = sBot > 0 ? sBot : home && ph && gap ? (land ? 21 : 34) : 0;
   const r = document.documentElement.style;
   r.setProperty('--gapB', gap + 'px');
-  r.setProperty('--shiftB', Math.max(0, gap - bar) + 'px');        // the panel moves down to sit just above the home bar
+  r.setProperty('--shiftB', '0px');      // (moving the panel down into the band risks iOS clipping it there; the band takes the panel's colour instead)
   r.setProperty('--sb', Math.max(0, bar - gap) + 'px');            // ...and keeps only the part of the home bar's strip inside the page
   fitViewport.info = { home, sTop, sBot, gap, bar, screen: [screen.width, screen.height], inner: [innerWidth, innerHeight], client: document.documentElement.clientHeight };
   const vi = $('#vpinfo');
