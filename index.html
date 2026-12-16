@@ -2235,14 +2235,15 @@ function renderNext48(d, m) {
   // midnights: a clear divider between the days (below the column heads)
   for (let i = iS + 1; i < end; i++) if (hr(i) === 0) s += `<line x1="${(i - iS) * PX}" x2="${(i - iS) * PX}" y1="${yPct + 6}" y2="${Ht - 1}" stroke="#ff9a3c" stroke-width="1.6" opacity=".9"/>`;
   // column heads: time (the day at midnight) and the top chance of rain or snow until the next column
-  const taken = []; let lastDate = cols.length ? H.time[cols[0]].slice(0, 10) : '';
+  const taken = []; let lastDate = cols.length ? H.time[cols[0]].slice(0, 10) : '', lastR = -1e9;
   cols.forEach((i, c) => {
     const x = X(i), nx = c + 1 < cols.length ? cols[c + 1] : end, t = new Date(H.time[i]), date = H.time[i].slice(0, 10);
     const wd = t.toLocaleDateString([], { weekday: 'short' }), hh = t.toLocaleTimeString([], { hour: 'numeric' });
     // midnight names the day; if midnight fell too close to Now for a column, the next column carries the day
     const name = i === i0 ? 'Now' : hr(i) === 0 ? `${wd} ${t.getDate()}` : date !== lastDate ? `${wd} ${hh}` : hh;
     lastDate = date;
-    s += `<text x="${x.toFixed(1)}" y="${yDay}" class="od">${esc(name)}</text>`;
+    const lw = name.length * 7.6 + 4;                     // a label that would run into the one before it is left out
+    if (x - lw / 2 > lastR + 3) { s += `<text x="${x.toFixed(1)}" y="${yDay}" class="od">${esc(name)}</text>`; lastR = x + lw / 2; }
     let p = 0, pk = i; for (let j = i; j < nx; j++) { const v = H.precipitation_probability[j] ?? 0; if (v > p) { p = v; pk = j; } }
     if (p >= 10) { const k = kind(pk), col = KC[k], tw = String(p).length * 6.9 + 10.5, gx = x - (9 + 2 + tw) / 2;
       s += `<g transform="translate(${gx.toFixed(1)},${yPct - 9})" color="${col}">${PICON[k === 1 ? 1 : 0].replace('<svg', '<svg width="9" height="11"')}</g><text x="${(gx + 11).toFixed(1)}" y="${yPct}" class="op" fill="${col}">${p}%</text>`;
