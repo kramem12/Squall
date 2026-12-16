@@ -1889,7 +1889,17 @@ function quickState() {
   $('#qFront').classList.toggle('on', state.ov.fronts);
   $('#qLtg').classList.toggle('on', state.ov.lightning);
   $('#quick').classList.toggle('folded', !!store.get('quickFolded', false));
+  fitKeys();
 }
+// keep the button column clear of the slider: when an open colour key pushes the buttons below it down onto
+// the bottom controls (short phone screens), the key gets shorter (its labels sit by percentage, so it squeezes)
+function fitKeys() {
+  const k = document.querySelector('#quick .qleg.open .k'), dock = $('#dock'); if (!k || !dock) return;
+  k.style.removeProperty('height');
+  const over = $('#quick').getBoundingClientRect().bottom - (dock.getBoundingClientRect().top - 8);
+  if (over > 0) k.style.height = Math.max(90, k.getBoundingClientRect().height - over) + 'px';
+}
+addEventListener('resize', () => fitKeys());
 $('#keytab').onclick = () => {          // reopen the key, fold the legend
   legend.keyHidden = false; legend.userMin = true; store.set('legendMin', true); quickState();
 };
