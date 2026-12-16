@@ -769,7 +769,7 @@ window.squall = { map, RV,             // handles for the site check: is any rad
   live: () => { if (!LIVE.lut) return { lut: null, rampW: LIVE.rampW }; const inv = {}; LIVE.lut.forEach((v, k) => { if ([30, 40, 60, 80, 100, 120].includes(v)) inv[v] = '#' + k.toString(16).padStart(6, '0'); });
     return { lut: LIVE.lut.size, rampW: LIVE.rampW, colours: inv, type: !!LIVE.type, parents: LIVE.parents.size }; },
   cal: () => calStatus, calLoad: () => loadCal30(true), outlook: () => outStatus,
-  toNow: () => { $('#nowb').click(); return frame; }, viewport: () => fitViewport.info, at: () => ({ frame, now: nowIndex(), n: frames.length }),
+  toNow: () => { $('#nowb').click(); return frame; }, snowPeriod: () => snowPer && { label: snowPer.label, err: !!snowPer.err, max: snowPer.v ? Math.round(snowPer.v.reduce((a, b) => (b > a ? b : a), 0) / 25.4 * 10) / 10 : null, drawn: rainBands.getLayers().length }, viewport: () => fitViewport.info, at: () => ({ frame, now: nowIndex(), n: frames.length }),
   lightning: () => ({ n: LTG.n, err: LTG.err, ageMin: LTG.ref ? Math.round((Date.now() / 1000 - LTG.ref) / 60) : null, drawn: LTG.drawn, on: !!state.ov.lightning }),
   stale: () => { const f = frames[frame]; if (!f) return 0;      // forecast showing with live radar still on, or the reverse
     if (f.built) return allFrames.filter((x) => x.live && map.hasLayer(x.layer) && x.layer.options.opacity > 0).length;
@@ -1195,6 +1195,27 @@ async function builtGrid(t) {
   const ok = new Uint8Array(n); for (let i = 0; i < n; i++) ok[i] = A.ok[i] & B.ok[i];
   return { ...A, u: mix(A.u, B.u), v: mix(A.v, B.v), tF: mix(A.tF, B.tF), acc: mix(A.acc, B.acc), snow: A.snow && B.snow ? mix(A.snow, B.snow) : null, ok, t };
 }
+// Snowfall totals outside the 7-day view (where there's no slider running into the days ahead): our own
+// total over the period picked for totals in ☰, from the same grids the 7-day view runs through.
+const SNOW_PER = { 1: [0, 24, 'next 24 hours'], 2: [24, 48, '24–48 hours ahead'], 3: [48, 72, '48–72 hours ahead'], 4: [72, 120, 'days 4–5 ahead'],
+  5: [120, 168, 'days 6–7 ahead'], 9: [0, 72, 'next 3 days'], 11: [0, 168, 'next 7 days'] };
+let snowPer = null, snowPerReq = 0;
+async function loadSnowPeriod() {
+  if (!(state.ov.qpf && state.totals === 'snow' && !weekBuilt())) { if (snowPer) { snowPer = null; drawShades(); legend(); } return; }
+  const [h1, h2, label] = SNOW_PER[state.qpfDay] || SNOW_PER[11], now = Date.now() / 1000, id = ++snowPerReq;
+  const m = await loadBuilt().catch(() => null);
+  if (id !== snowPerReq) return;
+  if (!m || !m.wx || !m.wx.length || !m.accSnow) { snowPer = { label, err: true }; drawShades(); legend(); return; }
+  const key = `${m.generated}:${state.qpfDay}:${Math.floor(now / 1800)}`;
+  if (snowPer && snowPer.key === key && snowPer.v) { drawShades(); legend(); return; }
+  const first = m.wx[0].t, last = m.wx[m.wx.length - 1].t, clamp = (t) => Math.max(first, Math.min(last, t));
+  const [A, B] = await Promise.all([builtGrid(clamp(now + h1 * 3600)), builtGrid(clamp(now + h2 * 3600))]);
+  if (id !== snowPerReq) return;
+  if (!A || !B || !A.snow || !B.snow) { snowPer = { key, label, err: true }; drawShades(); legend(); return; }
+  const n = B.snow.length, v = new Float32Array(n); for (let i = 0; i < n; i++) v[i] = Math.max(0, B.snow[i] - A.snow[i]);
+  snowPer = { key, v, label, short: now + h2 * 3600 > last + 3 * 3600 };
+  drawShades(); legend();
+}
 let omArea = null;
 async function openMeteoGrid(jet) {           // small grid, only for the jet stream or when no build exists
   const b = map.getBounds().pad(0.15), N = 7, lats = [], lons = [];
@@ -1222,6 +1243,7 @@ async function loadWindGrid(force) {
     if (id !== windReq) return;
     windGrid = g;
     drawArrows(); drawTemps(); drawShades(); if (!raf) startStreams();   // running particles just pick up the new winds
+    loadSnowPeriod();
   } catch (e) { toast(String(e.message).includes('429') ? 'Weather service busy (too many requests). Try again in a few minutes.' : 'Wind and temperature data unavailable right now'); }
 }
 function sample(arr, lat, lon) {
@@ -1331,7 +1353,9 @@ function drawShades() {
   const rain = !!(windGrid && state.ov.qpf && weekBuilt() && windGrid.acc);
   if (temps) contourBands(tempBands, windGrid.tF, 1, T_STEPS, (t) => tempColor(t + 2.5)); else tempBands.clearLayers();
   const snowy = state.totals === 'snow';
+  const per = snowy && state.ov.qpf && !weekBuilt() && snowPer && snowPer.v && windGrid && windGrid.built && windGrid.snow && windGrid.snow.length === snowPer.v.length;
   if (rain && snowy && windGrid.snow) contourBands(rainBands, windGrid.snow, 1 / 25.4, S_STEPS, snowColor);
+  else if (per) contourBands(rainBands, snowPer.v, 1 / 25.4, S_STEPS, snowColor);
   else if (rain && !snowy) contourBands(rainBands, windGrid.acc, 1 / 25.4, R_STEPS, qpfColor); else rainBands.clearLayers();
   syncQpfMode();
 }
@@ -1727,7 +1751,9 @@ function legend() {
   const el = $('#legend'), rows = [];
   if (state.ov.qpf) { const d = QPF_DAYS.find(([k]) => k === state.qpfDay)?.[1];
     const snowy = state.totals === 'snow';
-    rows.push(['transparent', legend.own ? `${snowy ? 'Snowfall' : 'Rain totals'}: now → ${new Date(legend.at * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric' })}` : snowy ? 'Snowfall totals: in the 7 days view' : `Rain totals: ${d} (NWS)`]); }
+    rows.push(['transparent', legend.own ? `${snowy ? 'Snowfall' : 'Rain totals'}: now → ${new Date(legend.at * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric' })}`
+      : snowy ? (snowPer && snowPer.v ? `Snowfall: ${snowPer.label}${snowPer.short ? ' (as far as the forecast goes)' : ''} (change in ☰)` : snowPer && snowPer.err ? 'Snowfall totals: unavailable right now' : 'Snowfall totals: loading…')
+      : `Rain totals: ${d} (NWS)`]); }
   if (state.ov.tracks) Object.values(TRK).forEach(([n, c]) => rows.push([c, n]));
   if (state.ov.fronts) {
     if (frontSet) [['#2f7bff', 'Cold front'], ['#ff3b3b', 'Warm front'], ['#b05cff', 'Occluded front'], ['#d9a03f', 'Trough']].forEach((r) => rows.push(r));
@@ -1782,7 +1808,7 @@ function renderPanel() {
   document.querySelectorAll('[data-bc]').forEach((b) => b.classList.toggle('on', b.dataset.bc === (state.set.borderColor || 'dark')));
   document.querySelectorAll('[data-l]').forEach((b) => b.onclick = () => { state.layer = b.dataset.l; save(); renderPanel(); setLayer(); });
   document.querySelectorAll('[data-ts]').forEach((b) => b.onclick = () => { state.tempStyle = b.dataset.ts; save(); renderPanel(); drawTemps(); drawShades(); });
-  document.querySelectorAll('[data-qd]').forEach((b) => b.onclick = () => { state.qpfDay = +b.dataset.qd; save(); renderPanel(); loadQpf(); });
+  document.querySelectorAll('[data-qd]').forEach((b) => b.onclick = () => { state.qpfDay = +b.dataset.qd; save(); renderPanel(); loadQpf(); loadSnowPeriod(); });
   document.querySelectorAll('[data-sl]').forEach((b) => b.onclick = () => { state.streamLevel = b.dataset.sl; save(); renderPanel(); loadWindGrid(true); });
   document.querySelectorAll('[data-w]').forEach((b) => b.onclick = () => { const k = b.dataset.w;
     state.wcat = state.wcat.includes(k) ? state.wcat.filter((x) => x !== k) : [...state.wcat, k]; save(); renderPanel(); redrawAlerts(); });
@@ -1812,8 +1838,8 @@ function rainKey() {
 }
 $('#qLegR').addEventListener('click', (e) => {
   const b = e.target.closest('[data-tot]'); if (!b || b.dataset.tot === state.totals) return;
-  state.totals = b.dataset.tot; save(); quickState(); drawShades(); legend();
-  toast(state.totals === 'snow' ? (weekBuilt() ? 'Snowfall totals' : 'Snowfall totals show in the 7 days view') : 'Rain totals');
+  state.totals = b.dataset.tot; save(); quickState(); syncQpfMode(); drawShades(); legend(); loadSnowPeriod();
+  toast(state.totals === 'snow' ? (weekBuilt() ? 'Snowfall: running total to the slider time' : `Snowfall totals: ${(SNOW_PER[state.qpfDay] || SNOW_PER[11])[2]} (change in ☰)`) : 'Rain totals');
 });
 // Crisp state, province and national borders, drawn above the shading and radar. Always on; colour
 // (dark lines with a light halo, or light lines with a dark halo) and opacity are in Settings.
@@ -1878,7 +1904,7 @@ function exclusive(k) { const o = OTHER[k]; if (o && state.ov[k] && state.ov[o])
 $('#qTemp').onclick = () => { legend.keyHidden = false; state.ov.temps = !state.ov.temps; exclusive('temps'); save(); renderPanel(); applyOverlay('temps'); toast(state.ov.temps ? 'Temperatures on' : 'Temperatures off'); };
 $('#qRain').onclick = () => { legend.keyHidden = false; state.ov.qpf = !state.ov.qpf; exclusive('qpf'); save(); renderPanel(); applyOverlay('qpf');
   const sn = state.totals === 'snow';
-  toast(!state.ov.qpf ? (sn ? 'Snowfall totals off' : 'Rain totals off') : sn ? (weekBuilt() ? 'Snowfall: running total to the slider time' : 'Snowfall totals show in the 7 days view')
+  toast(!state.ov.qpf ? (sn ? 'Snowfall totals off' : 'Rain totals off') : sn ? (weekBuilt() ? 'Snowfall: running total to the slider time' : `Snowfall totals: ${(SNOW_PER[state.qpfDay] || SNOW_PER[11])[2]} (change in ☰)`)
     : weekBuilt() ? 'Rain totals: running total to the slider time' : `Rain totals: ${QPF_DAYS.find(([k]) => k === state.qpfDay)?.[1]} (change in ☰)`); };
 $('#qFront').onclick = () => { state.ov.fronts = !state.ov.fronts; save(); renderPanel(); applyOverlay('fronts'); quickState(); toast(state.ov.fronts ? 'Fronts on' : 'Fronts off'); };
 // fold the on/off buttons up out of the way (the menu and location buttons stay)
