@@ -2569,8 +2569,9 @@ function renderCal30(days, n, m) {
     if (d.hi == null) { cells.push(`<div class="cd"><span class="dn">${dn}</span><span class="lo">—</span></div>`); return; }
     const snow = snowDay(d, m), pc = k < 10 && d.pc != null && d.pc >= 10 ? `<span class="pc">${pChance(d.pc, snow ? 1 : 0)}</span>` : '<span class="pc"></span>';
     const sym = daySymbol(d, m);
-    const lo = F(d.lo) <= 32 ? ` style="color:${panelTemp(F(d.lo))}"` : '';
-    cells.push(`<div class="cd${k === 0 ? ' now' : ''}${k > 15 ? ' far' : ''}"><span class="dn">${dn}</span>${sym ? `<span class="wi" title="${sym[1]}" aria-label="${sym[1]}">${sym[2] || sym[0]}</span>` : ''}<b style="color:${panelTemp(F(d.hi))}">${Math.round(d.hi)}°</b><span class="lo"${lo}>${Math.round(d.lo)}°</span>${pc}</div>`);
+    // above freezing (as shown: over 32°F, or over 0°C) in white; freezing and colder in the blues
+    const tcol = (v) => Math.round(v) > (m ? 0 : 32) ? '#fff' : panelTemp(F(v));
+    cells.push(`<div class="cd${k === 0 ? ' now' : ''}${k > 15 ? ' far' : ''}"><span class="dn">${dn}</span>${sym ? `<span class="wi" title="${sym[1]}" aria-label="${sym[1]}">${sym[2] || sym[0]}</span>` : ''}<b style="color:${tcol(d.hi)}">${Math.round(d.hi)}°</b><span class="lo" style="color:${tcol(d.lo)}">${Math.round(d.lo)}°</span>${pc}</div>`);
   });
   while (cells.length % 7) cells.push('<div class="cd off"></div>');
   const wk = [0, 1, 2, 3, 4, 5, 6].map((i) => new Date(2026, 1, 1 + i).toLocaleDateString([], { weekday: 'narrow' }));   // Feb 1 2026 is a Sunday
