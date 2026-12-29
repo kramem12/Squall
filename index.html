@@ -132,7 +132,7 @@ h3{color:#8fa0b5;font-size:13px;margin:20px 16px 8px}
 .oscroll text{text-anchor:middle;font-family:inherit}
 .oscroll .od{font-size:12px;font-weight:700;fill:#dbe2ea}.oscroll .oi{font-size:19px;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif}.oscroll .op{font-size:11px;font-weight:700;text-anchor:start}
 .oscroll .oh{font-size:11.5px;font-weight:700;fill:#fff}.oscroll .olo{font-size:11px;font-weight:600;fill:#aeb8c6}
-.oscroll .ow{font-size:9.5px;font-weight:600}.oscroll .osun{font-size:9px;font-weight:700;fill:#ffc94d}.oscroll .ol{font-size:8.5px;fill:#6b7686;text-anchor:start}
+.oscroll .oam{font-size:10.5px;font-weight:600}.oscroll .ow{font-size:9.5px;font-weight:600}.oscroll .osun{font-size:9px;font-weight:700;fill:#ffc94d}.oscroll .ol{font-size:8.5px;fill:#6b7686;text-anchor:start}
 .oscroll .og{stroke:#252d3a;stroke-dasharray:2 3}
 #hours::-webkit-scrollbar,#favs::-webkit-scrollbar{display:none}
 .hr{flex:none;width:56px;text-align:center;display:grid;gap:3px}
@@ -168,6 +168,7 @@ h3{color:#8fa0b5;font-size:13px;margin:20px 16px 8px}
 .calg .cd b{font-size:15px;margin-top:1px}
 .calg .lo{font-size:12px;color:#aeb8c6}
 .calg .pc{font-size:10.5px;font-weight:700;min-height:12px}
+.calg .am{font-size:10px;font-weight:600;min-height:11.5px;white-space:nowrap}
 .calnote{font-size:11.5px;color:var(--mute);margin:8px 4px 0;line-height:1.35}
 .pch{white-space:nowrap;font-weight:700}.pch .pi{width:.72em;height:.86em;vertical-align:-.08em;margin-right:1px}
 #grid div{background:#1a202b;border-radius:10px;padding:8px 10px}
@@ -1997,8 +1998,8 @@ async function loadForecast() {
   try {
     const d = await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
       `&current=temperature_2m,apparent_temperature,relative_humidity_2m,dew_point_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl,weather_code,visibility,precipitation,uv_index` +
-      `&hourly=temperature_2m,dew_point_2m,pressure_msl,precipitation_probability,weather_code,snowfall,wind_speed_10m,wind_direction_10m,wind_gusts_10m,is_day` +
-      `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,snowfall_sum,rain_sum,sunrise,sunset` +
+      `&hourly=temperature_2m,dew_point_2m,pressure_msl,precipitation_probability,precipitation,weather_code,snowfall,wind_speed_10m,wind_direction_10m,wind_gusts_10m,is_day` +
+      `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,snowfall_sum,rain_sum,sunrise,sunset` +
       `&temperature_unit=${m ? 'celsius' : 'fahrenheit'}&wind_speed_unit=${m ? 'kmh' : 'mph'}&precipitation_unit=${m ? 'mm' : 'inch'}&timezone=auto&forecast_days=10`);
     if (id !== fcReq) return;
     renderForecast(d, m);
@@ -2103,6 +2104,7 @@ async function refineOutlook(d, m, id) {
     D2.hiLo = d.daily.time.map((t) => { const c = byDate.get(t); return c && c.hi != null ? [c.hi, c.lo] : null; });
     D2.sym = d.daily.time.map((t) => { const c = byDate.get(t); return c ? daySymbol(c, m) : null; });
     D2.snowDay = d.daily.time.map((t) => { const c = byDate.get(t); return c ? snowDay(c, m) : null; });
+    D2.calDay = d.daily.time.map((t) => byDate.get(t) || null);          // its days, for each day's amount
     outStatus = { ...(outStatus || {}), aligned: D2.hiLo.filter(Boolean).length };
   }
   renderOutlook({ ...d, hourly: H2, daily: D2 }, m);
@@ -2112,7 +2114,7 @@ function renderOutlook(d, m) {
   const H = d.hourly, D = d.daily, el = $('#outlook'); if (!el || !H || !H.time) return;
   const keep = el.querySelector('.oscroll') ? el.querySelector('.oscroll').scrollLeft : null;   // redrawn with better data: stay put
   const n = H.time.length, DW = innerWidth <= 600 ? 80 : 96, PX = DW / 24, W = Math.round(DW * D.time.length), OP = 16;   // OP: breathing room at both ends
-  const yDay = 14, yIcon = 37, yPct = 55, tT = 80, tB = 146, bT = 156, bB = 198, wY = 214, Ht = 238;
+  const yDay = 14, yIcon = 37, yPct = 55, yAmt = 68, tT = 90, tB = 156, bT = 166, bB = 208, wY = 224, Ht = 248;
   const temps = H.temperature_2m.map((v) => v ?? NaN), ok = temps.filter((v) => !isNaN(v));
   if (!ok.length) return;
   const lo = Math.min(...ok), hi = Math.max(...ok), pad = Math.max(1.5, (hi - lo) * .06);
@@ -2122,8 +2124,15 @@ function renderOutlook(d, m) {
   const cur = d.current && d.current.time ? Math.max(0, idx(d.current.time)) : 0, xNow = (cur + .5) * PX;
   const kind = (i) => [56, 57, 66, 67].includes(H.weather_code[i]) ? 2 : (H.snowfall && H.snowfall[i] > 0) || F(temps[i]) <= 33 ? 1 : 0;
   const KC = PCOL;
+  // each day's total: the 30-day outlook's (its blend of forecasts) when we have it, else this forecast's own
+  const amtDay = (k) => { const c = D.calDay && D.calDay[k]; if (c && c.pr != null) return c;
+    const sw = (v) => (v || 0) / (m ? 0.7 : 7);                       // snowfall -> water (Open-Meteo's 0.7 cm per mm)
+    let pr = D.precipitation_sum ? D.precipitation_sum[k] : null, sn = D.snowfall_sum ? sw(D.snowfall_sum[k]) : 0;
+    if (!k && H.precipitation) { pr = 0; sn = 0; for (let i = Math.floor(cur) + 1; i <= Math.min(24, n - 1); i++) { pr += H.precipitation[i] || 0; sn += sw(H.snowfall && H.snowfall[i]); } }   // today: the hours ahead
+    return pr == null ? null : { pr, sf: pr > 0 ? Math.min(1, sn / pr) : null, hi: D.temperature_2m_max[k], lo: D.temperature_2m_min[k] }; };
+  const amts = [];
   let s = '';
-  // daylight bands, day dividers, day names, icons, each day's top chance
+  // daylight bands, day dividers, day names, icons, each day's top chance and how much
   D.time.forEach((t, k) => {
     const x0 = k * DW, sr = D.sunrise ? idx(D.sunrise[k]) : null, ss = D.sunset ? idx(D.sunset[k]) : null;
     if (sr != null && ss != null && ss > sr) s += `<rect x="${(sr * PX).toFixed(1)}" y="${tT - 8}" width="${((ss - sr) * PX).toFixed(1)}" height="${bB - tT + 8}" fill="rgba(255,255,255,.04)"/>`;
@@ -2137,8 +2146,11 @@ function renderOutlook(d, m) {
     if (!k && !(D.pcCal && D.pcCal[0]) && H.precipitation_probability) { p = 0; for (let i = Math.floor(cur) + 1; i <= Math.min(24, n - 1); i++) p = Math.max(p, H.precipitation_probability[i] ?? 0); }   // today: the hours ahead
     if (p >= 10) { const sn = D.snowDay && D.snowDay[k] != null ? D.snowDay[k] : D.snowfall_sum && D.snowfall_sum[k] > 0 && !(D.rain_sum && D.rain_sum[k] > 0), c = sn ? KC[1] : KC[0], cx = x0 + DW / 2;
       const tw = String(p).length * 6.9 + 10.5, gx = cx - (9 + 2 + tw) / 2;          // the number's width, about (bold 11 px)
-      s += `<g transform="translate(${gx.toFixed(1)},${yPct - 9})" color="${c}">${PICON[sn ? 1 : 0].replace('<svg', '<svg width="9" height="11"')}</g><text x="${(gx + 11).toFixed(1)}" y="${yPct}" class="op" fill="${c}">${p}%</text>`; }
+      s += `<g transform="translate(${gx.toFixed(1)},${yPct - 9})" color="${c}">${PICON[sn ? 1 : 0].replace('<svg', '<svg width="9" height="11"')}</g><text x="${(gx + 11).toFixed(1)}" y="${yPct}" class="op" fill="${c}">${p}%</text>`;
+      const am = dayAmount(amtDay(k), m, sn);                                 // how much: rain in inches (mm), or the snowfall on snow days
+      if (am) { s += `<text x="${cx}" y="${yAmt}" class="oam" fill="${c}">${am.t} ${am.u}</text>`; amts.push(`${name} ${am.t} ${am.u}${am.snow ? ' snow' : ''}`); } }
   });
+  outStatus = { ...(outStatus || {}), amounts: amts };
   // chance-of-precipitation bars, one per hour
   s += `<line x1="0" x2="${W}" y1="${bT}" y2="${bT}" class="og"/><line x1="0" x2="${W}" y1="${(bT + bB) / 2}" y2="${(bT + bB) / 2}" class="og"/><line x1="0" x2="${W}" y1="${bB}" y2="${bB}" stroke="#2f3848"/>`;
   for (let i = 0; i < n; i++) { const p = H.precipitation_probability[i] ?? 0; if (p < 3) continue;
@@ -2165,7 +2177,7 @@ function renderOutlook(d, m) {
     return [x - w / 2 - 2, y - 12, x + w / 2 + 2, y + 3]; };
   const hit = (p, q) => p[0] < q[2] && q[0] < p[2] && p[1] < q[3] && q[1] < p[3];
   const taken = D.time.map((t, k) => { const p = D.precipitation_probability_max ? D.precipitation_probability_max[k] ?? 0 : 0;
-    return p >= 10 ? [k * DW + DW / 2 - 16, yPct - 12, k * DW + DW / 2 + 16, yPct + 3] : null; }).filter(Boolean);
+    return p >= 10 ? [k * DW + DW / 2 - 21, yPct - 12, k * DW + DW / 2 + 21, yAmt + 3] : null; }).filter(Boolean);   // the chance and the amount
   [...hl.filter((c) => c.hi).sort((a, b) => b.v - a.v), ...hl.filter((c) => !c.hi).sort((a, b) => a.v - b.v)].forEach((c) => {
     const bx = box(c); if (taken.some((q) => hit(q, bx))) return; taken.push(bx);
     const col = panelTemp(F(c.lab)), frz = F(c.lab) <= 32;
@@ -2426,21 +2438,21 @@ async function calToday(lat, lon) {             // { date, pc, sf, cc } for the 
   const srcs = ens.filter((r) => r && r.time && r.pr.length); if (!srcs.length) return null;
   const nowL = new Date(Date.now() + srcs[0].off * 1000).toISOString(), date = nowL.slice(0, 10), hr = nowL.slice(0, 13) + ':00';
   const nx = new Date(date + 'T00:00Z'); nx.setUTCDate(nx.getUTCDate() + 1); const end = nx.toISOString().slice(0, 13) + ':00';
-  let wet = 0, mem = 0, snw = 0, tot = 0;
+  let wet = 0, mem = 0, snw = 0, tot = 0, sum = 0;
   srcs.forEach((r) => { const ix = []; r.time.forEach((t, i) => { if (t > hr && t <= end) ix.push(i); }); if (!ix.length) return;   // each hour's value is the hour before it
     r.pr.forEach((a, q) => { let w = 0, n = 0, sn = 0, sk = 0; const S = r.sn.length === r.pr.length ? r.sn[q] : null;
       ix.forEach((i) => { if (a[i] != null) { w += a[i]; n++; } if (S && S[i] != null) { sn += S[i]; sk++; } });
-      if (!n) return; mem++; if (w < 0.25) return; wet++;
+      if (!n) return; mem++; sum += w; if (w < 0.25) return; wet++;
       if (sk) { snw += Math.min(w, sn / 0.7); tot += w; } }); });   // snowfall cm -> water mm
   if (!mem) return null;
   let cc = null;                                 // daytime clouds (8 AM - 5 PM) in the hours left, if any
   if (cl && cl.hourly) { let a = 0, k = 0; cl.hourly.time.forEach((t, i) => { const h = +t.slice(11, 13), v = cl.hourly.cloud_cover[i];
       if (t.slice(0, 10) === date && t >= hr && h >= 8 && h <= 16 && v != null) { a += v; k++; } }); if (k >= 2) cc = a / k; }
-  return { date, pc: Math.round(wet / mem * 100), sf: tot > 0 ? snw / tot : null, cc, members: mem };
+  return { date, pc: Math.round(wet / mem * 100), sf: tot > 0 ? snw / tot : null, cc, pr: sum / mem, members: mem };   // pr: mm, the average of all the runs
 }
-function calApplyToday(c, T) {                  // put the rest-of-today numbers on the calendar's first day
+function calApplyToday(c, T, m) {               // put the rest-of-today numbers on the calendar's first day
   const d0 = c && c.days && c.days[0]; if (!d0 || !T || T.date !== d0.date) return false;
-  d0.pc = T.pc; d0.rest = true; if (T.sf != null) d0.sf = T.sf; if (T.cc != null) d0.cc = T.cc;
+  d0.pc = T.pc; d0.rest = true; if (T.sf != null) d0.sf = T.sf; if (T.cc != null) d0.cc = T.cc; if (T.pr != null) d0.pr = m ? T.pr : T.pr / 25.4;
   c.tAt = Date.now(); return true;
 }
 async function calSnowShare(lat, lon) {          // Map date -> share of the day's precipitation falling as snow
@@ -2471,6 +2483,17 @@ function daySymbol(d, m) {
   if (d.cc == null) return null;
   return d.cc <= 30 ? ['☀\ufe0f', 'Sunny'] : d.cc <= 80 ? ['⛅\ufe0f', 'Partly cloudy'] : ['☁\ufe0f', 'Cloudy'];
 }
+// how much falls in a day, shown under its chance (calendar and 10-day chart): all of it as water, in inches or mm,
+// or on snow days the snowfall, at 10:1 snow to water rising to 15:1 in colder air (as the map's snow totals do)
+function dayAmount(d, m, snow) {                 // -> { t: '0.25', u: 'in', snow } or null when it rounds to nothing
+  if (!d || d.pr == null || !(d.pr > 0)) return null;
+  if (snow == null) snow = snowDay(d, m);
+  const fmt = (v, u) => { const t = v < 9.95 ? v.toFixed(1) : String(Math.round(v)); return +t > 0 ? { t, u, snow } : null; };
+  if (snow) { const tc = d.hi != null && d.lo != null ? (m ? (d.hi + d.lo) / 2 : ((d.hi + d.lo) / 2 - 32) / 1.8) : -2;   // the day's average, °C
+    return fmt(d.pr * (d.sf != null ? Math.min(1, d.sf) : 1) * (10 + Math.max(0, Math.min(10, -tc - 2)) * 0.5) / (m ? 10 : 1), m ? 'cm' : 'in'); }   // mm of water -> cm of snow
+  if (m) return fmt(d.pr, 'mm');
+  const t = d.pr.toFixed(2); return +t > 0 ? { t, u: 'in', snow } : null;
+}
 const calMean = (arrs, i) => { let s = 0, n = 0; arrs.forEach((a) => { const v = a[i]; if (v != null && !isNaN(v)) { s += v; n++; } }); return n ? s / n : null; };
 async function calCompute(key, lat, lon, m) {
   const loc = `latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}&timezone=auto&temperature_unit=${m ? 'celsius' : 'fahrenheit'}&precipitation_unit=${m ? 'mm' : 'inch'}`;
@@ -2494,7 +2517,7 @@ async function calCompute(key, lat, lon, m) {
     dd.dh = hs.length ? hs.reduce((a, b) => a + b) / hs.length : null; dd.dl = ls.length ? ls.reduce((a, b) => a + b) / ls.length : null; dd.nd = hs.length; });
   // each ensemble's average, with its lean versus the consensus removed (measured over days 2-10)
   const ensOK = E.filter(Boolean), thr = m ? 0.25 : 0.01;
-  const ensDay = ensOK.map((s) => days.map((dd) => { const i = at(s, dd.date); return i < 0 ? null : { h: calMean(s.hi, i), l: calMean(s.lo, i),
+  const ensDay = ensOK.map((s) => days.map((dd) => { const i = at(s, dd.date); return i < 0 ? null : { h: calMean(s.hi, i), l: calMean(s.lo, i), a: calMean(s.pr, i),
     wet: s.pr.reduce((n, a) => n + (a[i] != null && a[i] >= thr ? 1 : 0), 0), mem: s.pr.reduce((n, a) => n + (a[i] != null ? 1 : 0), 0) }; }));
   const bias = ensDay.map((ser) => { let bh = 0, bl = 0, n = 0; ser.forEach((v, k) => { const dd = days[k];
       if (k >= 1 && k <= 9 && v && v.h != null && dd.dh != null && dd.dl != null && v.l != null) { bh += v.h - dd.dh; bl += v.l - dd.dl; n++; } });
@@ -2520,12 +2543,17 @@ async function calCompute(key, lat, lon, m) {
     if (nm && k > 9) { const s = k <= 15 ? 1 - (k - 9) / 6 * 0.2 : 0.8 - (k - 15) / 14 * 0.25;   // 1 -> 0.8 by day 16, 0.55 by day 30
       hi = s * hi + (1 - s) * nm[0]; lo = s * lo + (1 - s) * nm[1]; }
     dd.hi = hi; dd.lo = Math.min(lo, hi); dd.pc = mem ? Math.round(wet / mem * 100) : null;
+    let ps = 0, pw = 0;                            // the day's total: the same blend of models and ensembles as the highs and lows
+    detOK.forEach((s) => { const i = at(s, dd.date), v = i < 0 ? null : calMean(s.pr, i); if (v != null) { ps += wd * v; pw += wd; } });
+    ensDay.forEach((ser) => { const v = ser[k]; if (v && v.a != null) { ps += we * v.a; pw += we; } });
+    dd.pr = pw ? ps / pw : null;
     let cs = 0, cw = 0; C.forEach((c) => { const i = c.dates.indexOf(dd.date); if (i >= 0 && c.cc[i] != null) { cs += c.w * c.cc[i]; cw += c.w; } });
     dd.cc = cw ? cs / cw : null;
     dd.sf = SF.has(dd.date) ? SF.get(dd.date) : null;
   });
-  const out = { v: 5, key, at: Date.now(), days, n: sources };
-  calApplyToday(out, T);
+  calStatus.amounts = days.slice(0, 10).filter((d) => d.pr != null).length;
+  const out = { v: 6, key, at: Date.now(), days, n: sources };
+  calApplyToday(out, T, m);
   if (days.some((d) => d.hi != null)) store.set('cal30', out);
   return out;
 }
@@ -2536,9 +2564,9 @@ function calGet(force) {
   const cached = store.get('cal30', null);
   const now = new Date(), today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   if (calPromise && calPromise.key === key) return calPromise;
-  if (!force && cached && cached.key === key && cached.v === 5 && cached.days && cached.days[0] && cached.days[0].date === today && Date.now() - cached.at < 3 * 3600e3) {
+  if (!force && cached && cached.key === key && cached.v === 6 && cached.days && cached.days[0] && cached.days[0].date === today && Date.now() - cached.at < 3 * 3600e3) {
     if (Date.now() - (cached.tAt || cached.at) < 45 * 60e3) return Promise.resolve(cached);
-    const p = calToday(lat, lon).then((T) => { if (calApplyToday(cached, T)) { store.set('cal30', cached); if (calKey === key && $('#cal')) renderCal30(cached.days, cached.n, m); } return cached; }, () => cached);
+    const p = calToday(lat, lon).then((T) => { if (calApplyToday(cached, T, m)) { store.set('cal30', cached); if (calKey === key && $('#cal')) renderCal30(cached.days, cached.n, m); } return cached; }, () => cached);
     p.key = key; calPromise = p; p.finally(() => { if (calPromise === p) calPromise = null; });
     return p;
   }
@@ -2569,14 +2597,16 @@ function renderCal30(days, n, m) {
     if (d.hi == null) { cells.push(`<div class="cd"><span class="dn">${dn}</span><span class="lo">—</span></div>`); return; }
     const snow = snowDay(d, m), pc = k < 10 && d.pc != null && d.pc >= 10 ? `<span class="pc">${pChance(d.pc, snow ? 1 : 0)}</span>` : '<span class="pc"></span>';
     const sym = daySymbol(d, m);
+    const am = k < 10 && d.pc != null && d.pc >= 10 ? dayAmount(d, m, snow) : null;   // how much, under the chance
+    const amt = am ? `<span class="am" style="color:${PCOL[snow ? 1 : 0]}">${am.t}${am.u === 'in' ? '″' : ' ' + am.u}</span>` : '<span class="am"></span>';
     // above freezing (as shown: over 32°F, or over 0°C) in white; freezing and colder in the blues
     const tcol = (v) => Math.round(v) > (m ? 0 : 32) ? '#fff' : panelTemp(F(v));
-    cells.push(`<div class="cd${k === 0 ? ' now' : ''}${k > 15 ? ' far' : ''}"><span class="dn">${dn}</span>${sym ? `<span class="wi" title="${sym[1]}" aria-label="${sym[1]}">${sym[2] || sym[0]}</span>` : ''}<b style="color:${tcol(d.hi)}">${Math.round(d.hi)}°</b><span class="lo" style="color:${tcol(d.lo)}">${Math.round(d.lo)}°</span>${pc}</div>`);
+    cells.push(`<div class="cd${k === 0 ? ' now' : ''}${k > 15 ? ' far' : ''}"><span class="dn">${dn}</span>${sym ? `<span class="wi" title="${sym[1]}" aria-label="${sym[1]}">${sym[2] || sym[0]}</span>` : ''}<b style="color:${tcol(d.hi)}">${Math.round(d.hi)}°</b><span class="lo" style="color:${tcol(d.lo)}">${Math.round(d.lo)}°</span>${pc}${amt}</div>`);
   });
   while (cells.length % 7) cells.push('<div class="cd off"></div>');
   const wk = [0, 1, 2, 3, 4, 5, 6].map((i) => new Date(2026, 1, 1 + i).toLocaleDateString([], { weekday: 'narrow' }));   // Feb 1 2026 is a Sunday
   el.innerHTML = `<div class="calg">${wk.map((w) => `<div class="wk">${w}</div>`).join('')}${cells.join('')}</div>
-    <div class="calnote">Highs and lows: the average of ${n.m} global model${n.m === 1 ? '' : 's'}${n.e ? ` and ${n.e} ensemble${n.e === 1 ? '' : 's'}` : ''}; the faded days past two weeks lean partly toward normal. Symbols show rain or snow (whichever most of it falls as) when it's more than 70% likely; otherwise daytime clouds (8 AM–5 PM): sunny to 30%, partly cloudy to 80%, cloudy above. Chances (first 10 days) are the share of ensemble runs with at least ${m ? '0.25 mm' : '0.01"'} that day; today counts only the hours still ahead.</div>`;
+    <div class="calnote">Highs and lows: the average of ${n.m} global model${n.m === 1 ? '' : 's'}${n.e ? ` and ${n.e} ensemble${n.e === 1 ? '' : 's'}` : ''}; the faded days past two weeks lean partly toward normal. Symbols show rain or snow (whichever most of it falls as) when it's more than 70% likely; otherwise daytime clouds (8 AM–5 PM): sunny to 30%, partly cloudy to 80%, cloudy above. Chances (first 10 days) are the share of ensemble runs with at least ${m ? '0.25 mm' : '0.01"'} that day, and the amounts under them the forecasts' average total; on snow days that's the snowfall, at about 10:1 snow to water (up to 15:1 in colder air). Today counts only the hours still ahead.</div>`;
 }
 // load it when the calendar scrolls into view (and again for a new spot)
 new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) loadCal30(); }).observe($('#cal'));

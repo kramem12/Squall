@@ -321,7 +321,13 @@ def run(p, name, opts):
       if (window.squall && squall.calLoad) { try { await squall.calLoad(); } catch (e) { out.calErr = String(e); } }
       out.cal = (window.squall && squall.cal) ? squall.cal() : 'n/a';
       out.outlook = (window.squall && squall.outlook) ? squall.outlook() : 'n/a';
+      out.calAmounts = document.querySelectorAll('#cal .calg .am').length;
       return out; }""")
+    pr = log["probe"] if isinstance(log["probe"], dict) else {}
+    test("30-day outlook has daily amounts for the first 10 days (and a line for them in each day)", lambda: (
+        isinstance(pr.get("cal"), dict) and (pr["cal"].get("amounts") or 0) >= 9 and pr.get("calAmounts", 0) >= 28,
+        "amounts=%s lines=%s chart=%s" % (pr.get("cal", {}).get("amounts") if isinstance(pr.get("cal"), dict) else pr.get("cal"),
+                                         pr.get("calAmounts"), (pr.get("outlook") or {}).get("amounts") if isinstance(pr.get("outlook"), dict) else None)))
 
     # ---- published data
     m = js("""async () => { try { return await (await fetch('data/manifest.json?x=' + Date.now())).json(); } catch (e) { return null; } }""")
