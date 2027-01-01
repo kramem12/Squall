@@ -307,6 +307,17 @@ def run(p, name, opts):
         count("#next48 .oscroll > svg") == 1 and count("#next48 svg text.od") >= 13 and count("#next48 svg text.oh") >= 13,
         "svg=%s heads=%s temps=%s read=%s" % (count("#next48 .oscroll > svg"), count("#next48 svg text.od"), count("#next48 svg text.oh"), text("#n48read"))))
     shot("forecast-sheet")
+    # history dropdown under the graphs: opens to the last 48 hours of the same three graphs
+    js("() => document.querySelector('#hist').scrollIntoView({ block: 'start' })")
+    click("#hist summary"); page.wait_for_timeout(3000)
+    hist = lambda: js("""() => ({ n: document.querySelectorAll('#histg .graph > svg').length,
+      pts: [...document.querySelectorAll('#histg .graph > svg')].map((s) => +s.dataset.n),
+      sums: [...document.querySelectorAll('#histg .gs')].map((s) => s.textContent),
+      msg: (document.querySelector('#histg .hmsg') || {}).textContent || '' })""")
+    test("history dropdown shows the last 48 hours (3 graphs of 49 hourly points, with summaries)", lambda: (lambda r: (
+        r["n"] == 3 and all(p == 49 for p in r["pts"]) and len(r["sums"]) == 3, r))(hist()))
+    shot("history")
+    click("#hist summary")
 
     # ---- can the page read live-radar pixels (needed to recolour them)? and fronts
     log["probe"] = js("""async () => { const out = {}; const now = new Date(Date.now() - 15 * 60000), p = (n) => String(n).padStart(2, '0');

@@ -149,6 +149,12 @@ h3{color:#8fa0b5;font-size:13px;margin:20px 16px 8px}
 .graph .gv{margin-left:auto;color:#dbe2ea;font-variant-numeric:tabular-nums}.graph .gv em{font-style:normal;font-weight:700}
 .graph .gy{font-size:10.5px;fill:#8a94a3;text-anchor:end;font-variant-numeric:tabular-nums}
 .graph .gd{font-size:10.5px;font-weight:600;fill:#8a94a3;text-anchor:middle}
+.graph .gs{font-size:12px;color:#dbe2ea;margin:0 4px 4px;font-variant-numeric:tabular-nums}
+#hist summary{list-style:none;cursor:pointer;display:block;position:relative;margin:0 16px 14px;padding:11px 40px 11px 14px;background:#141a24;border-radius:10px;color:#8fa0b5;font-size:13px;font-weight:700;-webkit-user-select:none;user-select:none}
+#hist summary::-webkit-details-marker{display:none}
+#hist summary::after{content:'';position:absolute;right:18px;top:50%;width:7px;height:7px;margin-top:-6px;border-right:2px solid #8fa0b5;border-bottom:2px solid #8fa0b5;transform:rotate(45deg);transition:transform .2s}
+#hist[open] summary::after{margin-top:-2px;transform:rotate(-135deg)}
+#histg .hmsg{margin:0 16px 14px;color:var(--mute);font-size:12px}
 #grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:0 16px}
 #cal{padding:0 12px 10px}
 .calg{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
@@ -257,6 +263,7 @@ input[type=range]{width:140px;accent-color:var(--blue)}
     <h3>Next 48 hours</h3><div id="next48"></div>
     <h3>Next 10 days</h3><div id="outlook"></div>
     <h3>Graphs · next 7 days</h3><div id="graphs"></div>
+    <details id="hist"><summary>History · last 48 hours</summary><div id="histg"></div></details>
     <h3>Details</h3><div id="grid"></div>
     <h3>30-day outlook</h3><div id="cal"></div>
     <div id="alist"></div>
@@ -2004,6 +2011,7 @@ async function loadForecast() {
     if (id !== fcReq) return;
     renderForecast(d, m);
     refineOutlook(d, m, id);
+    loadHistory();                               // if it's open: the new place, or fresher hours
   } catch (e) { $('#sub').textContent = String(e.message).includes('429') ? 'Forecast service is busy right now. It will retry in a few minutes.' : 'Forecast unavailable. Check your connection.';
     clearTimeout(loadForecast.retry); loadForecast.retry = setTimeout(loadForecast, 5 * 60000); }
   loadSpotAlerts(lat, lon, id);
@@ -2335,7 +2343,7 @@ function niceTicks(mn, mx, want = 4) {
   const out = []; for (let v = Math.ceil(mn / step) * step; v <= mx + 1e-9; v += step) out.push(+v.toFixed(6));
   return out;
 }
-function graph(g, W, k) {
+function graph(g, W, k, id = k) {
   const Hh = innerWidth <= 600 ? 118 : 132, padL = 42, padR = 10, top = 8, padB = 20, n = g.xs.length;
   const all = g.series.flatMap((s) => s.vals).filter((v) => v != null && !isNaN(v));
   let [mn, mx] = g.range || [Math.min(...all), Math.max(...all)]; if (mx - mn < 1e-6) { mx += 1; mn -= 1; }
@@ -2349,27 +2357,29 @@ function graph(g, W, k) {
   const mids = []; g.xs.forEach((t, i) => { if (t.endsWith('T00:00') && i) mids.push(i); });
   mids.forEach((i) => { s += `<line x1="${X(i).toFixed(1)}" x2="${X(i).toFixed(1)}" y1="${top}" y2="${Hh - padB}" stroke="#2c3544"/>`; });
   [0, ...mids, n - 1].forEach((a, j, arr) => { const b = arr[j + 1]; if (b == null || X(b) - X(a) < 34) return;
-    const t = new Date(g.xs[Math.min(n - 1, a + 12)]); s += `<text x="${((X(a) + X(b)) / 2).toFixed(1)}" y="${Hh - 5}" class="gd">${j ? t.toLocaleDateString([], { weekday: 'short' }) : 'Today'}</text>`; });
+    const mi = Math.round((a + b) / 2), t = new Date(g.xs[mi]), today = g.today ? g.xs[mi].slice(0, 10) === g.today : !j;   // history: today is the last stretch
+    s += `<text x="${((X(a) + X(b)) / 2).toFixed(1)}" y="${Hh - 5}" class="gd">${today ? 'Today' : t.toLocaleDateString([], { weekday: 'short' })}</text>`; });
   g.series.forEach((sr, si) => {
     if (g.bars) { const bw = Math.max(1, pw / n - .6);
       s += sr.vals.map((v, i) => v > 0 ? `<rect x="${(X(i) - bw / 2).toFixed(1)}" y="${Y(v).toFixed(1)}" width="${bw.toFixed(1)}" height="${(Y(mn) - Y(v)).toFixed(1)}" fill="${sr.colOf ? sr.colOf(i) : sr.col}" opacity=".85"/>` : '').join('');
       return; }
     const P = sr.vals.map((v, i) => [X(i), Y(v ?? mn)]), d = smoothPath(P);
-    if (si === 0) s += `<defs><linearGradient id="gf${k}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${sr.col}" stop-opacity=".22"/><stop offset="1" stop-color="${sr.col}" stop-opacity="0"/></linearGradient></defs><path d="${d}L${X(n - 1).toFixed(1)},${Hh - padB}L${padL},${Hh - padB}Z" fill="url(#gf${k})"/>`;
+    if (si === 0) s += `<defs><linearGradient id="gf${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${sr.col}" stop-opacity=".22"/><stop offset="1" stop-color="${sr.col}" stop-opacity="0"/></linearGradient></defs><path d="${d}L${X(n - 1).toFixed(1)},${Hh - padB}L${padL},${Hh - padB}Z" fill="url(#gf${id})"/>`;
     s += `<path d="${d}" fill="none" stroke="${sr.col}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>`;
   });
   s += `<line class="gc" x1="0" x2="0" y1="${top}" y2="${Hh - padB}" stroke="#fff" stroke-width="1.2" opacity="0"/>`;
-  return `<div class="graph" data-k="${k}"><div class="gt">${g.series.map((sr) => `<span><b style="background:${sr.key || sr.col}"></b>${sr.name}</span>`).join('')}<span class="gv"></span></div>
+  return `<div class="graph" data-k="${k}"><div class="gt">${g.series.map((sr) => `<span><b style="background:${sr.key || sr.col}"></b>${sr.name}</span>`).join('')}<span class="gv"></span></div>${g.sum ? `<div class="gs">${esc(g.sum)}</div>` : ''}
     <svg width="${W}" height="${Hh}" viewBox="0 0 ${W} ${Hh}" data-pl="${padL}" data-pw="${pw}" data-n="${n}">${s}</svg></div>`;
 }
-function drawGraphs() {
-  const el = $('#graphs'); if (!el || !graphData || !el.clientWidth) return;
+function drawGraphs() { drawSet($('#graphs'), graphData, ''); drawHistory(); }
+function drawSet(el, data, pre) {               // a set of graphs sharing one cursor: the week ahead, or the history
+  if (!el || !data || !el.clientWidth) return;
   const W = Math.max(260, el.clientWidth - 48);
-  el.innerHTML = graphData.map((g, k) => graph(g, W, k)).join('');
+  el.innerHTML = data.map((g, k) => graph(g, W, k, pre + k)).join('');
   const read = (e, svg) => {
     const r = svg.getBoundingClientRect(), pl = +svg.dataset.pl, pw = +svg.dataset.pw, n = +svg.dataset.n;
     const i = Math.max(0, Math.min(n - 1, Math.round((e.clientX - r.left - pl) / pw * (n - 1))));
-    el.querySelectorAll('.graph').forEach((gEl) => { const g = graphData[+gEl.dataset.k], c = gEl.querySelector('.gc'), x = pl + pw * i / Math.max(1, n - 1);
+    el.querySelectorAll('.graph').forEach((gEl) => { const g = data[+gEl.dataset.k], c = gEl.querySelector('.gc'), x = pl + pw * i / Math.max(1, n - 1);
       c.setAttribute('x1', x); c.setAttribute('x2', x); c.setAttribute('opacity', '.8');
       const t = new Date(g.xs[i]);
       gEl.querySelector('.gv').innerHTML = `${esc(t.toLocaleDateString([], { weekday: 'short' }) + ' ' + t.toLocaleTimeString([], { hour: 'numeric' }))} · ${g.series.map((sr) => `<em style="color:${sr.colOf ? sr.colOf(i) : sr.col}">${g.fmt(sr.vals[i] ?? 0, true)}</em>`).join(' · ')}`; });
@@ -2381,6 +2391,48 @@ function drawGraphs() {
     svg.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') clear(); });
   });
 }
+// ---- history: the last 48 hours of the same three graphs, for logs (a fishing report, say). The past hours come from
+// the same weather models as the forecast (their readings for those hours), and precipitation shows how much fell
+// each hour instead of a chance. Loaded when the dropdown opens, then kept 20 minutes per place.
+let histData = null, histKey = '', histAt = 0, histReq = 0;
+function drawHistory() { const box = $('#hist'); if (box && box.open && histData) drawSet($('#histg'), histData, 'h'); }
+async function loadHistory(force) {
+  const box = $('#hist'), el = $('#histg'); if (!box || !el || !box.open || !state.spot) return;
+  const { lat, lon } = state.spot, m = metric(), key = `${(+lat).toFixed(3)},${(+lon).toFixed(3)},${m ? 'c' : 'f'}`;
+  if (!force && histData && histKey === key && Date.now() - histAt < 20 * 60e3) { drawHistory(); return; }
+  const id = ++histReq;
+  if (!histData || histKey !== key) { histData = null; el.innerHTML = '<div class="hmsg">Loading the last 48 hours…</div>'; }
+  try {
+    const d = await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&hourly=temperature_2m,dew_point_2m,pressure_msl,precipitation,snowfall,weather_code` +
+      `&temperature_unit=${m ? 'celsius' : 'fahrenheit'}&precipitation_unit=${m ? 'mm' : 'inch'}&timezone=auto&past_days=2&forecast_days=1`);
+    if (id !== histReq) return;
+    const H = d.hourly, nowL = new Date(Date.now() + (d.utc_offset_seconds || 0) * 1000).toISOString().slice(0, 13) + ':00';   // this hour, there
+    const e = H.time.indexOf(nowL); if (e < 48) throw new Error('no history');
+    const a = e - 48, sl = (k) => H[k].slice(a, e + 1), xs = H.time.slice(a, e + 1);   // 49 hours: 48 hours ago through now
+    const tt = sl('temperature_2m'), dp = sl('dew_point_2m'), pp = sl('pressure_msl').map((v) => v == null ? null : m ? v : v * 0.02953);
+    const pr = sl('precipitation').map((v, i) => i ? v ?? 0 : 0), sn = sl('snowfall'), wc = sl('weather_code');   // each amount is the hour before it: the first is outside
+    const tF = (v) => m ? v * 1.8 + 32 : v, kindCol = (i) => PCOL[[56, 57, 66, 67].includes(wc[i]) ? 2 : (sn[i] > 0 || tF(tt[i]) <= 33) ? 1 : 0];
+    // one line each for the log: the temperature range, the pressure trend, how much fell
+    const ok = (v) => v != null && !isNaN(v), T = tt.filter(ok), P = pp.filter(ok), tot = pr.reduce((s, v) => s + v, 0);
+    let snow = 0; pr.forEach((v, i) => { if (!(v > 0) || !(sn[i] > 0) || !ok(tt[i])) return;   // snow as the map's snow totals count it: 10:1, up to 15:1 in colder air
+      const w = Math.min(v, sn[i] / (m ? 0.7 : 7)), tc = m ? tt[i] : (tt[i] - 32) / 1.8; snow += w * (10 + Math.max(0, Math.min(10, -tc - 2)) * 0.5) / (m ? 10 : 1); });
+    const rp = (v) => m ? Math.round(v) : Math.round(v * 100) / 100, p0 = P[0], p1 = P[P.length - 1], dP = rp(p1) - rp(p0);   // the change between the numbers shown
+    const trend = Math.abs(dP) < (m ? 1 : 0.03) - 1e-9 ? 'steady' : dP > 0 ? 'rising' : 'falling';
+    const pf = (v) => m ? String(Math.round(v)) : v.toFixed(2), af = (v) => m ? v.toFixed(1) + ' mm' : v.toFixed(2) + ' in';
+    const today = xs[xs.length - 1].slice(0, 10), top = Math.max(...pr);
+    histData = [
+      { xs, today, sum: T.length ? `High ${Math.round(Math.max(...T))}°, low ${Math.round(Math.min(...T))}°` : '', fmt: (v) => Math.round(v) + '°',
+        series: [{ vals: tt, col: '#ff8c1a', name: 'Temperature' }, { vals: dp, col: '#5ac8fa', name: 'Dew point' }] },
+      { xs, today, sum: P.length > 1 ? `${pf(p0)} → ${pf(p1)} ${m ? 'mb' : 'in'}, ${trend}${trend === 'steady' ? '' : ' ' + pf(Math.abs(dP))}` : '',
+        fmt: (v, r) => m ? Math.round(v) + (r ? ' mb' : '') : v.toFixed(2) + (r ? ' in' : ''), series: [{ vals: pp, col: '#c9a7ff', name: `Pressure (${m ? 'mb' : 'inHg'})` }] },
+      { xs, today, sum: tot >= (m ? 0.05 : 0.005) ? `Total ${af(tot)}${snow >= 0.05 ? `, about ${snow.toFixed(1)} ${m ? 'cm' : 'in'} of snow` : ''}` : 'None fell',
+        fmt: (v, r) => m ? v.toFixed(1) + (r ? ' mm' : '') : v.toFixed(2) + (r ? ' in' : ''), range: [0, Math.max(m ? 2 : 0.08, top * 1.15)], bars: true,
+        series: [{ vals: pr, col: PCOL[0], colOf: kindCol, key: `linear-gradient(90deg,${PCOL[0]} 33%,${PCOL[1]} 33% 66%,${PCOL[2]} 66%)`, name: 'Precipitation' }] },
+    ];
+    histKey = key; histAt = Date.now(); drawHistory();
+  } catch (err) { if (id === histReq && !histData) el.innerHTML = `<div class="hmsg">${String(err.message).includes('429') ? 'The weather service is busy. Close this and reopen it in a few minutes.' : 'History unavailable right now. Close this and reopen it to try again.'}</div>`; }
+}
+$('#hist').addEventListener('toggle', () => { if ($('#hist').open) loadHistory(); });
 addEventListener('resize', () => { clearTimeout(drawGraphs.t); drawGraphs.t = setTimeout(drawGraphs, 150); });
 new ResizeObserver(() => { clearTimeout(drawGraphs.t); drawGraphs.t = setTimeout(drawGraphs, 150); }).observe(document.body);
 // ---------- 30-day outlook: a calendar of daily high / low and chance of precipitation ----------
